@@ -16,6 +16,8 @@ from mjlab_microduck import mjlab_backports
 
 mjlab_backports.apply()
 
+import os
+
 from mjlab.tasks.registry import register_mjlab_task
 from mjlab.tasks.velocity.rl import VelocityOnPolicyRunner
 
@@ -374,6 +376,18 @@ def _xgoduck_velocity_cfg(**kwargs):
         # about 100 robots per tile. The play variant sets its own 5 x 5.
         if not kwargs.get("play", False):
             cfg.scene.terrain.terrain_generator.num_cols = 4
+        # XGODUCK_ROUGH_TERRAIN=curriculum: ordered rows (easy -> hard, one column per terrain type) with a per-robot
+        # rule this robot can meet (terrain_curriculum.py: up after a full episode with low tracking error, down after
+        # a fall). Default "random" keeps the setting above.
+        if os.environ.get("XGODUCK_ROUGH_TERRAIN", "random") == "curriculum" and not kwargs.get("play", False):
+            from mjlab.managers.curriculum_manager import CurriculumTermCfg as _CurriculumTermCfg
+
+            from .terrain_curriculum import terrain_levels_robot
+
+            cfg.scene.terrain.terrain_generator.curriculum = True
+            cfg.curriculum["terrain_levels"] = _CurriculumTermCfg(
+                func=terrain_levels_robot, params={"command_name": "twist", "promote_error": 0.15}
+            )
     if "push_robot" in cfg.events:
         cfg.events["push_robot"].params["velocity_range"] = {
             "x": (-0.3, 0.3),
