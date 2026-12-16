@@ -34,7 +34,7 @@ CONSOLE="$REPO/logs/console/$(date +%Y-%m-%d_%H%M%S)-$TASK.log"
 echo "training $TASK on HIP device $CARD (1 = zaphod card 2, x16 slot) with $IMAGE, $ENVS envs; console: $CONSOLE"
 docker run --rm --name "xgoduck-train-$(date +%H%M%S)" --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
-  -e HIP_VISIBLE_DEVICES="$CARD" -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 \
+  -e HIP_VISIBLE_DEVICES="$CARD" -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 ${XGODUCK_ROUGH_TERRAIN:+-e XGODUCK_ROUGH_TERRAIN=$XGODUCK_ROUGH_TERRAIN} \
   -v "$REPO:/work" -v "$KCACHE:/root/.cache/warp" "$IMAGE" \
   train "$TASK" --env.scene.num-envs "$ENVS" --agent.logger tensorboard \
   --env.sim.mujoco.jacobian dense --env.sim.njmax "$NJMAX" --env.sim.ls-parallel False "$@" 2>&1 | tee "$CONSOLE"
