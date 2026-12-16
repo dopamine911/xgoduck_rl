@@ -1,0 +1,67 @@
+"""Velocity-Rough policy, one terrain type at a time: how often does it fall, and how well does it track commands?
+
+For each sub-terrain of the task (flat, pyramid_stairs, random_grid, pyramid_slope) builds the training env with only
+that sub-terrain at a fixed difficulty band, runs ENVS robots for one 20 s episode with the policy and the task's
+random velocity commands, and reports: share of robots that fell (episode ended before the time limit), mean
+linear-velocity error |cmd_xy - v_xy| (m/s) and mean yaw-rate error (rad/s) while upright.
+
+  python docker/rocm/eval_rough.py <checkpoint.pt> [envs=512] [difficulty=hard|easy|all]
+"""
+
+import sys
+from copy import deepcopy
+from dataclasses import asdict
+
+import torch
+
+import mjlab_microduck.tasks  # noqa: F401
+from mjlab.envs import ManagerBasedRlEnv
+from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
+from mjlab.tasks.registry import load_env_cfg, load_rl_cfg, load_runner_cls
+
+TASK = "Mjlab-Velocity-Rough-XgoDuck"
+ckpt = sys.argv[1]
+envs = int(sys.argv[2]) if len(sys.argv) > 2 else 512
+band = {"hard": (0.7, 1.0), "easy": (0.0, 0.3), "all": (0.0, 1.0)}[sys.argv[3] if len(sys.argv) > 3 else "hard"]
+agent = load_rl_cfg(TASK)
+base = load_env_cfg(TASK)
+names = list(base.scene.terrain.terrain_generator.sub_terrains)
+
+for name in names:
+    cfg = deepcopy(base)
+    g = cfg.scene.terrain.terrain_generator
+    g.sub_terrains = {name: g.sub_terrains[name]}
+    g.sub_terrains[name].proportion = 1.0
+    g.curriculum, g.num_rows, g.num_cols, g.difficulty_range = False, 4, 4, band
+    cfg.scene.num_envs = envs
+    cfg.sim.mujoco.jacobian, cfg.sim.njmax, cfg.sim.ls_parallel = "dense", 512, False
+    if "push_robot" in cfg.events:
+        del cfg.events["push_robot"]  # measure the terrain, not random shoves
+    env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg=cfg, device="cuda:0"), clip_actions=agent.clip_actions)
+    runner = (load_runner_cls(TASK) or MjlabOnPolicyRunner)(env, asdict(agent), device="cuda:0")
+    runner.load(ckpt, load_cfg={"actor": True}, strict=True, map_location="cuda:0")
+    policy = runner.get_inference_policy(device="cuda:0")
+    robot = env.unwrapped.scene["robot"]
+    steps = int(env.unwrapped.max_episode_length)
+    fell = torch.zeros(envs, dtype=torch.bool, device="cuda:0")
+    done_once = torch.zeros(envs, dtype=torch.bool, device="cuda:0")
+    lin_err, yaw_err, n = 0.0, 0.0, 0
+    obs = env.get_observations()
+    with torch.inference_mode():
+        for _ in range(steps):
+            cmd = env.unwrapped.command_manager.get_command("twist")
+            obs, _, dones, extras = env.step(policy(obs))
+            alive = ~done_once
+            v = robot.data.root_link_lin_vel_b[:, :2]
+            w = robot.data.root_link_ang_vel_b[:, 2]
+            lin_err += float(((cmd[:, :2] - v).norm(dim=1) * alive).sum())
+            yaw_err += float(((cmd[:, 2] - w).abs() * alive).sum())
+            n += int(alive.sum())
+            to = extras.get("time_outs", torch.zeros_like(dones)).bool()
+            fell |= dones.bool() & ~to & alive
+            done_once |= dones.bool()
+    print(f"{name:<15} difficulty {band}: fell {fell.float().mean().item():6.1%} of {envs}, "
+          f"linear velocity error {lin_err / max(n, 1):.3f} m/s, yaw-rate error {yaw_err / max(n, 1):.3f} rad/s", flush=True)
+    env.close()
+    del env, runner, policy
+    torch.cuda.empty_cache()
