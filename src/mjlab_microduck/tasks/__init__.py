@@ -393,6 +393,10 @@ def _xgoduck_velocity_cfg(**kwargs):
                 params={"command_name": "twist", "promote_error": 0.15,
                         "shuffle_types": _rough_mode == "curriculum-mixed"},
             )
+        # XGODUCK_ROUGH_TERRAIN=random-hard: random terrain as the default, with tile difficulty drawn from 0.4-1.0
+        # instead of 0-1 (more hard tiles; the flat tiles stay as easy ground). A comparison for the curricula.
+        if _rough_mode == "random-hard" and not kwargs.get("play", False):
+            cfg.scene.terrain.terrain_generator.difficulty_range = (0.4, 1.0)
     if "push_robot" in cfg.events:
         cfg.events["push_robot"].params["velocity_range"] = {
             "x": (-0.3, 0.3),
