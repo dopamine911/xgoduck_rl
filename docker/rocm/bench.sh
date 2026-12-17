@@ -14,7 +14,7 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 LOG=~/.cache/xgoduck/bench-$ENVS-$(date +%H%M%S).log
 KCACHE=${KCACHE:-~/.cache/xgoduck/warp-kcache-${IMAGE//[:\/]/-}}  # set KCACHE when compile options differ (the cache key ignores them)
 mkdir -p "$KCACHE" "$REPO/logs"
-VRAM=/sys/bus/pci/devices/$PCI/mem_info_vram_used
+VRAM=/sys/bus/pci/devices/$PCI/mem_info_${MEMKIND:-vram}_used  # MEMKIND=gtt on an APU (marvin: 512 MB VRAM carve-out, memory is GTT)
 base=$(( $(cat $VRAM) / 1048576 )); peak=$base
 # numeric groups: the ROCm 10.2 image's plain Ubuntu base has no "render" group
 docker run --rm --device /dev/kfd --device /dev/dri \
