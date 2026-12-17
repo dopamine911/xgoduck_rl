@@ -18,7 +18,7 @@ ckpt = sys.argv[1]
 envs = int(sys.argv[2]) if len(sys.argv) > 2 else 256
 episodes = int(sys.argv[3]) if len(sys.argv) > 3 else 2
 cfg = load_env_cfg(TASK)
-assert cfg.scene.terrain.terrain_generator.curriculum, "set XGODUCK_ROUGH_TERRAIN=curriculum"
+assert cfg.scene.terrain.terrain_generator.curriculum, "set XGODUCK_ROUGH_TERRAIN=curriculum or curriculum-mixed"
 cfg.scene.num_envs = envs
 cfg.sim.mujoco.jacobian, cfg.sim.njmax, cfg.sim.ls_parallel = "dense", 512, False
 agent = load_rl_cfg(TASK)
@@ -37,6 +37,7 @@ def levels():
 
 
 print("start:", levels())
+types0 = terrain.terrain_types.clone()
 obs = env.get_observations()
 steps = int(env.unwrapped.max_episode_length) * episodes
 with torch.inference_mode():
@@ -45,4 +46,5 @@ with torch.inference_mode():
         if (t + 1) % int(env.unwrapped.max_episode_length) == 0:
             log = extras.get("log", {})
             pm = {k.split("/")[-1]: round(float(v), 3) for k, v in log.items() if "terrain_levels" in k and k.split("/")[-1] in ("promoted", "demoted")}
-            print(f"after episode {(t + 1) // int(env.unwrapped.max_episode_length)}: {levels()} {pm}", flush=True)
+            changed = float((terrain.terrain_types != types0).float().mean())
+            print(f"after episode {(t + 1) // int(env.unwrapped.max_episode_length)}: {levels()} {pm}, type changed since start {changed:.0%}", flush=True)

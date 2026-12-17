@@ -379,14 +379,19 @@ def _xgoduck_velocity_cfg(**kwargs):
         # XGODUCK_ROUGH_TERRAIN=curriculum: ordered rows (easy -> hard, one column per terrain type) with a per-robot
         # rule this robot can meet (terrain_curriculum.py: up after a full episode with low tracking error, down after
         # a fall). Default "random" keeps the setting above.
-        if os.environ.get("XGODUCK_ROUGH_TERRAIN", "random") == "curriculum" and not kwargs.get("play", False):
+        # XGODUCK_ROUGH_TERRAIN=curriculum-mixed: the same, and each reset robot gets a random terrain type (its level
+        # stays), so every robot keeps practising every type.
+        _rough_mode = os.environ.get("XGODUCK_ROUGH_TERRAIN", "random")
+        if _rough_mode in ("curriculum", "curriculum-mixed") and not kwargs.get("play", False):
             from mjlab.managers.curriculum_manager import CurriculumTermCfg as _CurriculumTermCfg
 
             from .terrain_curriculum import terrain_levels_robot
 
             cfg.scene.terrain.terrain_generator.curriculum = True
             cfg.curriculum["terrain_levels"] = _CurriculumTermCfg(
-                func=terrain_levels_robot, params={"command_name": "twist", "promote_error": 0.15}
+                func=terrain_levels_robot,
+                params={"command_name": "twist", "promote_error": 0.15,
+                        "shuffle_types": _rough_mode == "curriculum-mixed"},
             )
     if "push_robot" in cfg.events:
         cfg.events["push_robot"].params["velocity_range"] = {

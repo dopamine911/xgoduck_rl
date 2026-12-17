@@ -18,7 +18,10 @@ import torch
 
 
 def terrain_levels_robot(env, env_ids: torch.Tensor, command_name: str = "twist",
-                         promote_error: float = 0.15) -> dict[str, torch.Tensor]:
+                         promote_error: float = 0.15, shuffle_types: bool = False) -> dict[str, torch.Tensor]:
+    """shuffle_types: after moving levels, give each reset robot a new terrain type drawn with the sub-terrain
+    proportions (its level stays). Without it a robot keeps one type for good; with plain ordered rows that made the
+    slope robots sit low and the policy lose hard slopes (2026-12-16: hard slope falls 14.8% -> 21.5%)."""
     terrain = env.scene.terrain
     if terrain is None or terrain.terrain_origins is None or len(env_ids) == 0:
         return {}
@@ -32,6 +35,12 @@ def terrain_levels_robot(env, env_ids: torch.Tensor, command_name: str = "twist"
     move_up = timed_out & (mean_err < promote_error)
     move_down = ended_early
     terrain.update_env_origins(env_ids, move_up, move_down)
+    if shuffle_types:
+        subs = terrain.cfg.terrain_generator.sub_terrains.values()
+        props = torch.tensor([s.proportion for s in subs], dtype=torch.float, device=terrain.terrain_types.device)
+        new_types = torch.multinomial(props / props.sum(), len(env_ids), replacement=True)
+        terrain.terrain_types[env_ids] = new_types.to(terrain.terrain_types.dtype)
+        terrain.env_origins[env_ids] = terrain.terrain_origins[terrain.terrain_levels[env_ids], terrain.terrain_types[env_ids]]
 
     levels = terrain.terrain_levels.float()
     out = {"mean": levels.mean(), "max": levels.max(),
