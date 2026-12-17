@@ -397,6 +397,14 @@ def _xgoduck_velocity_cfg(**kwargs):
         # instead of 0-1 (more hard tiles; the flat tiles stay as easy ground). A comparison for the curricula.
         if _rough_mode == "random-hard" and not kwargs.get("play", False):
             cfg.scene.terrain.terrain_generator.difficulty_range = (0.4, 1.0)
+        # XGODUCK_ROUGH_PROPORTIONS="flat=0.1,pyramid_stairs=0.25,random_grid=0.3,pyramid_slope=0.35": sub-terrain shares
+        # (tiles in random mode, robots per column in ordered mode, type draws in curriculum-mixed). Unset: as above.
+        _props = os.environ.get("XGODUCK_ROUGH_PROPORTIONS", "")
+        if _props and not kwargs.get("play", False):
+            _subs = cfg.scene.terrain.terrain_generator.sub_terrains
+            for _item in _props.split(","):
+                _name, _value = _item.split("=")
+                _subs[_name.strip()].proportion = float(_value)
     if "push_robot" in cfg.events:
         cfg.events["push_robot"].params["velocity_range"] = {
             "x": (-0.3, 0.3),
