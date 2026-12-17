@@ -67,4 +67,6 @@ comparison, a MicroDuck paper reports ~68,000 steps/s on an RTX 5090 (arXiv 2611
 
 `check.py` (devices, zero-copy, tasks, a step), `bench.sh` (throughput), `physics_snapshot.py`, `jacobian_check.py`,
 `graph_check.py`, `hipgraph_check.py` (physics comparisons), `nefc_probe.py` (constraint rows), `mem_probe.py`,
-`leak_probe.py` (memory growth and its source), `eval_standup.py`, `play_video.py` (headless video), `verify_onnx.py`.
+`leak_probe.py` (memory growth and its source), `eval_standup.py`, `eval_rough.py` (falls per terrain type),
+`curriculum_check.py`, `play_video.py` (headless video), `verify_onnx.py`, `exp.sh` + `phase-end.sh` (one Rough
+experiment: resume, train, watch, evaluate, video; also on an APU with `CARD=0 MEMKIND=gtt`).
