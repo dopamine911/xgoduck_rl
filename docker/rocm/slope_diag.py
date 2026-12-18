@@ -30,6 +30,13 @@ cfg = deepcopy(load_env_cfg(TASK))
 g = cfg.scene.terrain.terrain_generator
 g.sub_terrains = {name: g.sub_terrains[name]}
 g.sub_terrains[name].proportion = 1.0
+# FLAT_BOXES=1: stairs / grid with all heights 0.5 mm (same boxes and seams, no steps), to separate box-seam contacts from
+# the steps themselves.
+if os.environ.get("FLAT_BOXES"):
+    st = g.sub_terrains[name]
+    for attr in ("step_height_range", "grid_height_range"):
+        if hasattr(st, attr):
+            setattr(st, attr, (0.0005, 0.0005)); print(f"{name}: {attr} -> 0.5 mm")
 if os.environ.get("HF_SCALE"):
     g.sub_terrains[name].horizontal_scale = float(os.environ["HF_SCALE"])
     print(f"{name}: horizontal_scale {g.sub_terrains[name].horizontal_scale}")
