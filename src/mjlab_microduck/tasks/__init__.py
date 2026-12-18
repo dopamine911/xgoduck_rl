@@ -399,6 +399,16 @@ def _xgoduck_velocity_cfg(**kwargs):
             cfg.scene.terrain.terrain_generator.difficulty_range = (0.4, 1.0)
         # XGODUCK_ROUGH_PROPORTIONS="flat=0.1,pyramid_stairs=0.25,random_grid=0.3,pyramid_slope=0.35": sub-terrain shares
         # (tiles in random mode, robots per column in ordered mode, type draws in curriculum-mixed). Unset: as above.
+        # XGODUCK_SLOPE_TERRAIN=box: pyramid slopes from solid convex blocks instead of a heightfield (heightfield
+        # contacts trip walking feet even on flat ground: box_slope_terrain.py). Same slope_range and platform.
+        if os.environ.get("XGODUCK_SLOPE_TERRAIN", "hfield") == "box":
+            from .box_slope_terrain import BoxPyramidSlopedTerrainCfg
+
+            _subs = cfg.scene.terrain.terrain_generator.sub_terrains
+            _hf = _subs["pyramid_slope"]
+            _subs["pyramid_slope"] = BoxPyramidSlopedTerrainCfg(
+                proportion=_hf.proportion, size=_hf.size, slope_range=_hf.slope_range,
+                platform_width=_hf.platform_width)
         _props = os.environ.get("XGODUCK_ROUGH_PROPORTIONS", "")
         if _props and not kwargs.get("play", False):
             _subs = cfg.scene.terrain.terrain_generator.sub_terrains

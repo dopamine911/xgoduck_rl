@@ -8,7 +8,7 @@ S=$1; LABEL=$2
 until D=$(find ~/xgoduck_rl/logs/rsl_rl/xgoduck_velocity -maxdepth 1 -mindepth 1 -type d -newer $S | head -1) && [ -n "$D" ]; do sleep 10; done
 until L=$(find ~/xgoduck_rl/logs/console -name '*Velocity-Rough*' -newer $S | head -1) && [ -n "$L" ]; do sleep 5; done
 until C=$(docker ps --format '{{.Names}}' | grep '^xgoduck-train-' | head -1) && [ -n "$C" ]; do sleep 5; done
-IMG=${IMAGE:-xgoduck-rocm10:0.2}; RUN="docker run --rm --device /dev/kfd --device /dev/dri --group-add 44 --group-add 991 -e HIP_VISIBLE_DEVICES=${CARD:-1} -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 -v $HOME/xgoduck_rl:/work -v $HOME/.cache/xgoduck/kc-${IMG//[:\/]/-}-w64:/root/.cache/warp $IMG"
+IMG=${IMAGE:-xgoduck-rocm10:0.2}; RUN="docker run --rm --device /dev/kfd --device /dev/dri --group-add 44 --group-add 991 -e HIP_VISIBLE_DEVICES=${CARD:-1} -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 ${XGODUCK_SLOPE_TERRAIN:+-e XGODUCK_SLOPE_TERRAIN=$XGODUCK_SLOPE_TERRAIN} -v $HOME/xgoduck_rl:/work -v $HOME/.cache/xgoduck/kc-${IMG//[:\/]/-}-w64:/root/.cache/warp $IMG"
 dv=/sys/bus/pci/devices/${PCI:-0000:0b:00.0}; peak=0; mk=${MEMKIND:-vram}
 while docker ps --format '{{.Names}}' | grep -q "^$C$"; do
   m=$(( $(cat $dv/mem_info_${mk}_used)/1048576 )); [ $m -gt $peak ] && peak=$m

@@ -57,6 +57,16 @@ comparison, a MicroDuck paper reports ~68,000 steps/s on an RTX 5090 (arXiv 2611
   commits added pass (the 2 others test a motion-tracking refresh from mjlab 1.5, left out). xgoduck's command terms
   take the new `env_ids` argument; `tasks_smoke.py` builds and steps all 13 XgoDuck tasks.
 
+## Heightfield slopes trip walking feet (any GPU, also MuJoCo C)
+
+On a MuJoCo heightfield a foot collides with the field's triangular prisms, and some contacts come off a prism's side
+wall: on a perfectly flat heightfield 6-9% of random just-touching foot poses get a contact tilted more than 25 degrees
+(a plane: none), in MuJoCo C 3.10 and MuJoCo Warp, with the mesh foot or a box foot, and worse on finer grids
+(`hfield_normals.py`). The walking policy tips over on them: E9's policy falls 7.6% on easy and 15.5% on hard heightfield
+slopes, 6-8% on a flat heightfield, but 0.0% / 0.8% on the same slopes built from solid blocks (`slope_diag.py`).
+Velocity-Rough's pyramid slopes are the only heightfield terrain. `XGODUCK_SLOPE_TERRAIN=box` builds them from convex
+blocks instead (`box_slope_terrain.py`; same slope_range and platform, every face at the full gradient).
+
 ## Known issues (AMD forks)
 
 - AMD-Ecosystem/warp v1.16.1-amd0 does not compile for gfx1201 with ROCm 7.2's compiler (both WMMA builtin families
