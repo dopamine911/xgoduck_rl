@@ -80,8 +80,18 @@ or ported by hand. The mouth (MicroDuck's 2026-12 15th servo), its new CAD model
   Warm start sets every curriculum to its final stage (upstream), so head yaw is ±170° from the start and about half
   the frames are beyond what the teachers saw (those are left to RL). Lying spawn heights measured with
   `velstand_spawn_heights.py`. No servo-housing impact cost (XgoDuck has no XL330 housings).
+  Teachers checked (`velstand_teacher_check.py`, `velstand_teacher_rollout.py`, 512 robots): same HOME, action scale
+  and actuators as the envs they were trained in; the walk anchor falls 0.4% in 20 s in VelStand's env (0.6% in its
+  own); the StandUp teacher gets 100% up from VelStand's lying spawns (p90 0.58 s). It held its head at HOME in
+  training (normalizer std 0 there), so it is given a zero head command (`expert_zero_cols`).
 - **Pickup detector** (sim parts): `pickup_datagen.py --robot xgoduck --policy <VelStand ONNX>`, `pickup_train.py`.
 - **BAM** friction fix (Rhoban/bam 7aa9bb8), on `amd-rocm`.
+
+Side effects to know: the spawn helpers now add the tile height on rough terrain. Of the XgoDuck tasks only
+SitStand-Rough spawns through them on rough ground (its robots now start on their tile, not at an absolute height;
+flat tasks are unaffected: tile height 0); SitStand's new backward tips use MicroDuck's strength
+(2-4 rad/s at full), untested on XgoDuck. All other XgoDuck task configs are unchanged (StandUp, GroundPick, Roulade,
+RollerStandUp, Swizzle compared field by field).
 
 Not ported: `infer_policy.py`'s BAM command delay and the pickup CPU demo (both need upstream's newer CPU playback;
 our playback tools run the training env, which applies each task's delay), the robot-daemon pickup harness.
