@@ -97,6 +97,9 @@ def default_bc_cfg() -> dict:
         # fd0fa314, 2026-12; ported without its mouth-era layout module: the column is given here,
         # 53 = head_command[51:55] + 2 in the 61-D actor obs).
         "max_teacher_head_yaw": None,
+        # xgoduck: obs columns always set to 0 for the stand expert (like the twist). XgoDuck's StandUp teacher held its
+        # head at HOME, so its normalizer std on the head command is 0: any head command would reach it as ~x/0.01.
+        "expert_zero_cols": (),
         "head_yaw_col": 53,
         # Turn-in-place frames (linear command exactly 0, |yaw command| > 0) are taken
         # off the walk anchor: alpha_walking stands still below ~0.6 rad/s (the dead zone
@@ -172,9 +175,12 @@ def body_frame_masks(
 def expert_input(
     obs: torch.Tensor, twist_slice: tuple[int, int],
     mask_cols: tuple[int, ...] = (), mask_rows: torch.Tensor | None = None,
+    zero_cols: tuple[int, ...] = (),
 ) -> torch.Tensor:
     out = obs.clone()
     out[:, twist_slice[0]:twist_slice[1]] = 0.0
+    if zero_cols:
+        out[:, list(zero_cols)] = 0.0
     if mask_cols and mask_rows is not None and mask_rows.any():
         cols = torch.as_tensor(mask_cols, device=obs.device, dtype=torch.long)
         rows = mask_rows.nonzero().flatten()
@@ -332,7 +338,8 @@ class PpoWithExpertBc(PPO):
             if fallen.any():
                 exp_td = obs_td[fallen].clone()
                 exp_flat = expert_input(torch.cat([exp_td[g] for g in groups], dim=-1), tuple(cfg["twist_slice"]),
-                                        tuple(cfg.get("expert_mask_cols", ())), tilted[fallen])
+                                        tuple(cfg.get("expert_mask_cols", ())), tilted[fallen],
+                                        zero_cols=tuple(cfg.get("expert_zero_cols", ())))
                 target[fallen] = self.expert(_with_flat(exp_td, groups, exp_flat))
             if (~fallen).any():
                 anc_td = obs_td[~fallen]

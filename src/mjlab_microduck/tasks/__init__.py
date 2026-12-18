@@ -940,6 +940,8 @@ _vs_bc.update(
     anchor_yaw_remap=None,
     # Our teachers saw head yaw up to ±1.40 (walk) and HOME (stand); the head-yaw range is now ±2.96.
     max_teacher_head_yaw=_TEACHER_MAX_HEAD_YAW,
+    # The StandUp teacher held its head at HOME (normalizer std 0 on head_command[51:55]): it sees HOME, as trained.
+    expert_zero_cols=(51, 52, 53, 54),
 )
 XgoduckVelStandRlCfg = replace(
     MicroduckVelStandRlCfg,
