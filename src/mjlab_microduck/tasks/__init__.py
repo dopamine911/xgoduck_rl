@@ -34,6 +34,14 @@ class MicroduckOnPolicyRunner(VelocityOnPolicyRunner):
         if isinstance(sym, dict) and "_env" in sym:
             alg["symmetry_cfg"] = {k: v for k, v in sym.items() if k != "_env"}
 
+    def load(self, path, load_cfg=None, *args, **kwargs):
+        # XGODUCK_LOAD_ACTOR_ONLY=1: resume the actor (and the iteration, so curricula continue) but start a fresh critic
+        # and optimizer, e.g. when the critic's observations changed (XGODUCK_CRITIC_SCAN).
+        if load_cfg is None and os.environ.get("XGODUCK_LOAD_ACTOR_ONLY", "") not in ("", "0"):
+            load_cfg = {"actor": True, "iteration": True}
+            print(f"[runner] XGODUCK_LOAD_ACTOR_ONLY: loading actor + iteration from {path}; critic and optimizer fresh")
+        return super().load(path, load_cfg, *args, **kwargs)
+
 
 from .microduck_velocity_env_cfg import (
     make_microduck_velocity_env_cfg,
@@ -456,6 +464,22 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
     cfg.rewards["track_angular_velocity"].params.update(std=0.48, xy_std=math.sqrt(0.5))
     cfg.rewards["track_linear_velocity"].params["std"] = 0.22
     cfg.rewards["foot_swing_height"].weight = -0.25
+    # XGODUCK_CRITIC_SCAN=1: the critic also gets a terrain height scan around the robot (0.6 x 0.4 m grid at 5 cm,
+    # yaw-aligned, from the trunk). The actor stays blind (deployable without a sensor); a better-informed critic may
+    # teach stepping down stairs. Changes the critic's input size: resume with XGODUCK_LOAD_ACTOR_ONLY=1.
+    if os.environ.get("XGODUCK_CRITIC_SCAN", "") not in ("", "0"):
+        from mjlab.envs.mdp.observations import height_scan as _height_scan
+        from mjlab.managers import ObservationTermCfg as _ObsTermCfg
+        from mjlab.sensor import GridPatternCfg, ObjRef, RayCastSensorCfg
+
+        cfg.scene.sensors = (*cfg.scene.sensors, RayCastSensorCfg(
+            name="base_height_scan",
+            frame=ObjRef(type="body", name="trunk_base", entity="robot"),
+            pattern=GridPatternCfg(size=(0.6, 0.4), resolution=0.05),
+            ray_alignment="yaw", max_distance=1.0, exclude_parent_body=True, include_geom_groups=(0,),
+        ))
+        cfg.observations["critic"].terms["height_scan"] = _ObsTermCfg(
+            func=_height_scan, params={"sensor_name": "base_height_scan"})
     # XGODUCK_FOOT_TARGET=0.03: foot lift target (m) of foot_clearance and foot_swing_height (default 0.02). Hard
     # stairs are up to 1.5 cm per step and bumps up to 1 cm (Velocity-Rough), so 2 cm leaves 5 mm over a stair edge.
     if os.environ.get("XGODUCK_FOOT_TARGET"):
