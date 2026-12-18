@@ -89,9 +89,15 @@ def make_xgoduck_ball_kick_env_cfg(play=False, kick_foot="right"):
         func=non_foot_ground_contact,
     )
     cfg.rewards["failure"] = RewardTermCfg(func=failure_event_cost, weight=-20.0)
-    cfg.rewards["ball_forward_velocity"].weight = 8.0
+    # XgoDuck kicks at 2/3 of MicroDuck's kick weight (was a fixed 8.0 vs MicroDuck's 12). Since microduck_rl K-1
+    # (b254a7d3) the overshoot cost is -2x the kick weight, which puts the best score at BALL_TARGET_SPEED; keep that
+    # ratio on XgoDuck's weight.
+    cfg.rewards["ball_forward_velocity"].weight *= 2.0 / 3.0
+    if "ball_speed_overshoot" in cfg.rewards:
+        cfg.rewards["ball_speed_overshoot"].weight = -2.0 * cfg.rewards["ball_forward_velocity"].weight
     cfg.rewards["pose_stand_legs"].params["std"] = 0.4
-    # Increase only the XgoDuck kick angular-velocity cost; other tricks retain theirs.
+    # Increase only the XgoDuck kick angular-velocity cost; other tricks retain theirs. (K-1 raised MicroDuck's
+    # from -0.05 to -0.2, so this is now -0.4: untested on XgoDuck, check when the kick is trained.)
     cfg.rewards["body_ang_vel"].weight *= 2.0
     cfg.rewards["height_stand"].params["target_height"] = XGODUCK_STAND_Z
     spawn = cfg.events["set_ground_state"].params

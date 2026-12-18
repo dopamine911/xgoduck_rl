@@ -40,6 +40,7 @@ ENABLE_VELOCITY_PUSHES = True  # Velocity-based pushes for robustness training
 ENABLE_IMU_ORIENTATION_RANDOMIZATION = True  # Simulates mounting errors
 ENABLE_ENCODER_BIAS = True  # Per-env joint encoder calibration offset (actor obs sees joint_pos + bias)
 ENABLE_BASE_ORIENTATION_RANDOMIZATION = False  # Randomize initial tilt to force reactive behavior
+HEAD_YAW_CMD_MAX = 2.96  # rad (170°): final head_yaw command cap = the joint's full range (±2.967)
 
 # Head/body pose command tracking (replaces the old neck-offset disturbance scheme).
 # Head pose: 4D deltas-from-HOME on neck/head joints; vel env tracks these as a
@@ -804,7 +805,12 @@ def make_microduck_velocity_env_cfg(
     # Head pose command range curriculum — per-joint, scaled to each joint's
     # reachable delta from HOME (with ~10% margin from XML limits). Same 5-stage
     # shape as before (5% → 15% → 35% → 65% → 100% of each joint's final cap).
-    # neck/head pitch final ±1.10 rad, head_yaw ±1.40, head_roll ±0.31.
+    # neck/head pitch final ±1.10 rad, head_yaw ±2.96 (170°), head_roll ±0.31.
+    # head_yaw: the joint turns ±170° (±2.97 rad) in every model (XgoDuck too); the cap was ±1.40
+    # (80°) on the false belief that it stopped at ±π/2, and past ~90° MicroDuck walked BACKWARD on
+    # the robot (out-of-distribution commands). Ported from pollen-robotics/microduck_rl d4c839fc
+    # (head-yaw part only; the mouth parts do not apply to XgoDuck). Earlier stages keep their
+    # values; only the final cap moves. head_yaw is also left out of dof_pos_limits (below).
     cfg.curriculum["head_pose_range"] = CurriculumTermCfg(
         func=microduck_mdp.pose_command_range_curriculum,
         params={
@@ -815,9 +821,15 @@ def make_microduck_velocity_env_cfg(
                 {"step": 500 * 24,  "ranges": ((-0.17, 0.17),  (-0.17, 0.17),  (-0.21, 0.21),  (-0.047, 0.047))},
                 {"step": 1000 * 24, "ranges": ((-0.39, 0.39),  (-0.39, 0.39),  (-0.49, 0.49),  (-0.11, 0.11))},
                 {"step": 1500 * 24, "ranges": ((-0.72, 0.72),  (-0.72, 0.72),  (-0.91, 0.91),  (-0.20, 0.20))},
-                {"step": 2000 * 24, "ranges": ((-1.10, 1.10),  (-1.10, 1.10),  (-1.40, 1.40),  (-0.31, 0.31))},
+                {"step": 2000 * 24, "ranges": ((-1.10, 1.10),  (-1.10, 1.10),  (-HEAD_YAW_CMD_MAX, HEAD_YAW_CMD_MAX),  (-0.31, 0.31))},
             ],
         },
+    )
+    # head_yaw turns ±170° and is commanded over that whole range (HEAD_YAW_CMD_MAX): keep it
+    # out of the soft joint-limit penalty, which starts at 0.9 × range (153°). Every other
+    # servo keeps it; passive_* (wheels, backlash hinges) were never meant to be in it.
+    cfg.rewards["dof_pos_limits"].params["asset_cfg"] = SceneEntityCfg(
+        "robot", joint_names=(r"^(?!passive_|head_yaw$).*",)
     )
 
     # Body pose command range curriculum: stay small in vel env. Standup env

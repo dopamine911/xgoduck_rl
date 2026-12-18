@@ -88,7 +88,13 @@ def configure_xgoduck_physics(cfg, *, randomize_mass_inertia: bool = True):
                 term.params["asset_cfg"] = SceneEntityCfg("robot", joint_names=SERVO_JOINTS)
     cfg = make_backlash_variant(cfg, robot)
     if "dof_pos_limits" in cfg.rewards:
-        cfg.rewards["dof_pos_limits"].params["asset_cfg"] = SceneEntityCfg("robot", joint_names=SERVO_JOINTS)
+        # Servo joints only. A task that commands head_yaw over its full ±170° (microduck_rl d4c839fc / de79ccb9:
+        # Velocity, SitStand) leaves head_yaw out of the soft-limit penalty (0.9 × range = 153°); keep that.
+        prev = cfg.rewards["dof_pos_limits"].params.get("asset_cfg")
+        names = SERVO_JOINTS
+        if prev is not None and any("head_yaw" in str(n) for n in (prev.joint_names or ())):
+            names = (r"^(?!passive_|head_yaw$).*",)
+        cfg.rewards["dof_pos_limits"].params["asset_cfg"] = SceneEntityCfg("robot", joint_names=names)
     for reward in cfg.rewards.values():
         if reward is not None:
             _exclude_backlash(reward.params)

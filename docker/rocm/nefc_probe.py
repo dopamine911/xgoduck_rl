@@ -9,6 +9,8 @@ nefc and contact count of any world. Used to pick an njmax that never overflows.
 
 import sys
 
+import os
+
 import torch
 
 import mjlab_microduck.tasks  # noqa: F401  registers the tasks
@@ -22,6 +24,11 @@ STEPS = int(sys.argv[3]) if len(sys.argv) > 3 else 300
 cfg = load_env_cfg(TASK)
 cfg.scene.num_envs = ENVS
 cfg.sim.mujoco.jacobian = "dense"
+# PRONE=0.45: VelStand's final lying-spawn share (its curriculum starts at 0, so a fresh env has no lying robots)
+if os.environ.get("PRONE") and "random_prone_init" in cfg.events:
+    cfg.curriculum.pop("prone_init_prob", None)
+    cfg.events["random_prone_init"].params.update(prone_prob=float(os.environ["PRONE"]), face_down_prob=0.5)
+    print(f"lying spawns: {os.environ['PRONE']}")
 env = ManagerBasedRlEnv(cfg=cfg, device="cuda:0")
 env.reset()
 data = env.sim.data

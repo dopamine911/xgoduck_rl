@@ -144,6 +144,24 @@ POSTURE_RAMP_S = 2.0
 MAX_DESCENT_SPEED = 0.05
 MAX_RISE_SPEED    = 0.08
 
+# ── Seated fall-back hardening (2026-10) ──────────────────────────────────────
+# Real robot: an abrupt head move while seated tips it BACKWARD; it stays
+# leaned ~30° in the sit pose and the neck servo overloads. Sim battery
+# (claude_experiments/sitstand_head_bench.py, r78hyhck@1250): fast head
+# wiggles / pitch-down+yaw jumps tip 30-45% of seated robots, none recover,
+# neck |τ| 0.13-0.19 Nm vs 0.02 calm. A backward kick of |ω| ≈ 3 rad/s leaves
+# 69% stuck leaned (claude_experiments/sitstand_tip_probe.py), ≥ 4 rad/s
+# flops to ~65° on the back. Training had neither fast head commands (the
+# head command only resamples every few s) nor any leaned-back seated state.
+#  - seated_head_jerk: abrupt head-command jumps / sign flips while seated.
+#  - seated_tip: backward pitch kicks while seated → recovery frontier.
+#  - neck_strain_leaned: neck torque cost while leaned BACK in the sit.
+# Both events are introduced by curriculum only once the sit exists (the
+# push-ramp lesson: perturbing an unconsolidated transition unlearns it).
+ENABLE_SEATED_FALLBACK_HARDENING = True
+SEATED_HEAD_JERK_INTERVAL_S = (0.3, 0.8)
+SEATED_TIP_INTERVAL_S       = (3.0, 6.0)
+
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp import dr
 from mjlab.envs.mdp.actions import JointPositionActionCfg
@@ -170,6 +188,7 @@ from mjlab_microduck.tasks.microduck_velocity_env_cfg import (
     MICRODUCK_ROUGH_TERRAINS_CFG,
     HEAD_BODY_NAMES,
     HEAD_POSE_CMD_RESAMPLE_S,
+    HEAD_YAW_CMD_MAX,
 )
 from mjlab_microduck.tasks.symmetry import PpoWithSymmetryCfg, SYMMETRY_CFG
 
@@ -256,6 +275,9 @@ def make_microduck_sitstand_env_cfg(
             "std":           0.5,
             "joint_indices": _LEG_JOINTS,
             "sit_overrides": SITTING_TARGET_OVERRIDES,
+            # SS-2: one Gaussian on the MSE (per-joint mean paid standing legs
+            # 0.60 of the sit score — the "refuse to sit" basin, see mdp).
+            "reduce":        "rms",
         },
     )
 
@@ -388,6 +410,8 @@ def make_microduck_sitstand_env_cfg(
             "height_low":  SIT_UPRIGHT_Z,
             "height_high": STAND_UPRIGHT_Z,
             "asset_cfg":   SceneEntityCfg("robot", body_names=("trunk_base",)),
+            # SS-2: × (1 - alpha) — tall pays only while STAND is commanded.
+            "command_name": "twist",
         },
     )
 
@@ -454,6 +478,22 @@ def make_microduck_sitstand_env_cfg(
     cfg.rewards["body_ang_vel"].weight = -0.05      # velocity value
     cfg.rewards["angular_momentum"].weight = -0.02  # velocity value
     cfg.rewards.pop("soft_landing", None)           # velocity removes it
+
+    # Neck strain while leaned BACK in the sit (the overload symptom). Cost
+    # function (≥ 0) → negative weight. ≈ -1.1/step at overload torque
+    # (0.15 Nm → (0.15/0.1)² = 2.25), zero when upright / standing / rising /
+    # leaning forward, so it never taxes sit or rise discovery → on from 0.
+    if ENABLE_SEATED_FALLBACK_HARDENING:
+        cfg.rewards["neck_strain_leaned"] = RewardTermCfg(
+            func=microduck_mdp.neck_torque_when_tilted,
+            weight=-0.5,
+            params={
+                "command_name":   "twist",
+                "tilt_start_deg": 12.0,
+                "tilt_full_deg":  25.0,
+                "torque_scale":   0.1,
+            },
+        )
 
     cfg.rewards["self_collisions"] = RewardTermCfg(
         func=mdp.self_collision_cost,
@@ -659,6 +699,26 @@ def make_microduck_sitstand_env_cfg(
             },
         )
 
+    if ENABLE_SEATED_FALLBACK_HARDENING:
+        # Both start disabled (prob 0 / zero kick) and are ramped by the
+        # seated_head_jerk_prob / seated_tip_range curricula below.
+        cfg.events["seated_head_jerk"] = EventTermCfg(
+            func=microduck_mdp.seated_head_command_jerk,
+            mode="interval",
+            interval_range_s=SEATED_HEAD_JERK_INTERVAL_S,
+            params={"prob": 0.0, "flip_frac": 0.5},
+        )
+        cfg.events["seated_tip"] = EventTermCfg(
+            func=microduck_mdp.seated_backward_tip,
+            mode="interval",
+            interval_range_s=SEATED_TIP_INTERVAL_S,
+            params={
+                "ang_vel_range": (0.0, 0.0),
+                "prob":          0.5,
+                "lateral_frac":  0.3,
+            },
+        )
+
     if ENABLE_COM_RANDOMIZATION:
         # mjlab 1.3.0: stock dr.body_ipos (operation="add") reads the compile-time
         # default each reset → non-accumulating natively.
@@ -754,6 +814,12 @@ def make_microduck_sitstand_env_cfg(
         del cfg.curriculum["terrain_levels"]
     del cfg.curriculum["command_vel"]
 
+    # head_yaw is commanded over its full ±170°: keep it out of dof_pos_limits, whose soft
+    # limit (0.9 × range = 153°) would tax the very commands the range asks for (as velstand).
+    cfg.rewards["dof_pos_limits"].params["asset_cfg"] = SceneEntityCfg(
+        "robot", joint_names=(r"^(?!passive_|head_yaw$).*",)
+    )
+
     # Head pose command range curriculum — same per-joint widening as the
     # velocity/standup envs (5% → 100% of each joint's reachable delta).
     cfg.curriculum["head_pose_range"] = CurriculumTermCfg(
@@ -766,6 +832,10 @@ def make_microduck_sitstand_env_cfg(
                 {"step": 1000 * 24, "ranges": ((-0.39, 0.39),  (-0.39, 0.39),  (-0.49, 0.49),  (-0.11, 0.11))},
                 {"step": 1500 * 24, "ranges": ((-0.72, 0.72),  (-0.72, 0.72),  (-0.91, 0.91),  (-0.20, 0.20))},
                 {"step": 2000 * 24, "ranges": ((-1.10, 1.10),  (-1.10, 1.10),  (-1.40, 1.40),  (-0.31, 0.31))},
+                # 2026-12 (SS-1): head yaw over the joint's full ±170° (HEAD_YAW_CMD_MAX, as
+                # velstand), widened in two steps after the deployed policy's 2250 resume point.
+                {"step": 2400 * 24, "ranges": ((-1.10, 1.10),  (-1.10, 1.10),  (-2.20, 2.20),  (-0.31, 0.31))},
+                {"step": 2700 * 24, "ranges": ((-1.10, 1.10),  (-1.10, 1.10),  (-HEAD_YAW_CMD_MAX, HEAD_YAW_CMD_MAX),  (-0.31, 0.31))},
             ],
         },
     )
@@ -870,6 +940,37 @@ def make_microduck_sitstand_env_cfg(
             ],
         },
     )
+
+    # Seated fall-back hardening ramps — after the sit/rise exist (the
+    # sitstand recipe has both by ~1250) and alongside the head range
+    # reaching its full width (2000). Tip kicks ramp from "mostly catchable"
+    # (≤ 3 rad/s) to "flops onto the back" (4 rad/s) so the policy learns
+    # the catch first, then the recovery. If a seated metric steps DOWN at
+    # these boundaries, stretch them — never earlier.
+    if ENABLE_SEATED_FALLBACK_HARDENING:
+        cfg.curriculum["seated_head_jerk_prob"] = CurriculumTermCfg(
+            func=microduck_mdp.event_param_curriculum,
+            params={
+                "event_name": "seated_head_jerk",
+                "param_stages": [
+                    {"step": 0,         "params": {"prob": 0.0}},
+                    {"step": 1500 * 24, "params": {"prob": 0.2}},
+                    {"step": 2000 * 24, "params": {"prob": 0.4}},
+                ],
+            },
+        )
+        cfg.curriculum["seated_tip_range"] = CurriculumTermCfg(
+            func=microduck_mdp.event_param_curriculum,
+            params={
+                "event_name": "seated_tip",
+                "param_stages": [
+                    {"step": 0,         "params": {"ang_vel_range": (0.0, 0.0)}},
+                    {"step": 1500 * 24, "params": {"ang_vel_range": (1.0, 2.5)}},
+                    {"step": 2000 * 24, "params": {"ang_vel_range": (1.5, 3.25)}},
+                    {"step": 2500 * 24, "params": {"ang_vel_range": (2.0, 4.0)}},
+                ],
+            },
+        )
 
     # Torque-rate anti-jitter — phased in once both transition motions exist.
     cfg.curriculum["torque_rate_weight"] = CurriculumTermCfg(

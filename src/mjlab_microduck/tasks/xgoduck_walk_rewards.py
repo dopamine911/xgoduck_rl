@@ -75,3 +75,14 @@ def joint_pos_soft_limit_count(env, asset_cfg) -> torch.Tensor:
     upper = limits[:, asset_cfg.joint_ids, 1]
     outside = (position < lower) | (position > upper)
     return outside.to(position.dtype).sum(dim=-1)
+
+
+def feet_air_time_centered_upright(env, gate_tilt_above_deg: float = 40.0, **kwargs) -> torch.Tensor:
+    """feet_air_time_centered, zeroed while fallen (tilt > gate), as VelStand's feet_air_time_upright: a robot lying
+    on its trunk must not earn air time by tapping its feet (XgoDuck VelStand)."""
+    from mjlab.managers.scene_entity_config import SceneEntityCfg
+
+    from .mdp import _fallen_mask
+
+    asset = env.scene[SceneEntityCfg("robot").name]
+    return feet_air_time_centered(env, **kwargs) * (1.0 - _fallen_mask(env, asset, 0.0, gate_tilt_above_deg))
