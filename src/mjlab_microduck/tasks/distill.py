@@ -92,6 +92,12 @@ def default_bc_cfg() -> dict:
         # The command is in the obs, so these frames are separable — unlike the
         # rise-catch / push-stumble split that leaked in run rqunethx.
         "body_slice": None,
+        # Frames whose head-yaw command is beyond what the teachers were trained on are left to
+        # PPO (both teachers): out-of-distribution labels taught walking backward (microduck_rl
+        # fd0fa314, 2026-12; ported without its mouth-era layout module: the column is given here,
+        # 53 = head_command[51:55] + 2 in the 61-D actor obs).
+        "max_teacher_head_yaw": None,
+        "head_yaw_col": 53,
         # Turn-in-place frames (linear command exactly 0, |yaw command| > 0) are taken
         # off the walk anchor: alpha_walking stands still below ~0.6 rad/s (the dead zone
         # being trained out), and coef-1.0 BC pinned every earlier yaw fix. Separable:
@@ -297,7 +303,14 @@ class PpoWithExpertBc(PPO):
         if cfg.get("unanchor_turn_in_place"):
             turn_free = turn_in_place_mask(flat, tuple(cfg["twist_slice"]))
             upright = upright & ~turn_free
+        beyond = torch.zeros_like(fallen)
+        if cfg.get("max_teacher_head_yaw") is not None:
+            beyond = flat[:, cfg["head_yaw_col"]].abs() > cfg["max_teacher_head_yaw"]
+            fallen = fallen & ~beyond
+            upright = upright & ~beyond
+            body_teach = body_teach & ~beyond
         stats = {"expert_bc_fallen_frac": fallen.float().mean().item(), "expert_bc_anchor_frac": upright.float().mean().item(),
+                 "expert_bc_head_yaw_beyond_frac": beyond.float().mean().item(),
                  "expert_bc_body_teach_frac": body_teach.float().mean().item(),
                  "expert_bc_turn_free_frac": turn_free.float().mean().item()}
         tilted = fallen_mask_from_obs(flat, gsl, cfg.get("expert_mask_tilt_deg", 75.0)) & fallen  # expert_mask_cols rows

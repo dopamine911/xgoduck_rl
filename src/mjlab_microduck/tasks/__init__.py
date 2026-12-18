@@ -365,13 +365,19 @@ from .xgoduck_physics import configure_xgoduck_physics
 
 
 def _xgoduck_velocity_cfg(**kwargs):
-    cfg = make_microduck_velocity_env_cfg(**kwargs)
+    return _apply_xgoduck_walk(make_microduck_velocity_env_cfg(**kwargs), **kwargs)
+
+
+def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
+    """XgoDuck's walking setup on a config built by MicroDuck's walking factory (Velocity, VelStand): robot, rough
+    terrain options, pushes, observation noise, walking rewards, command mix (command_mix=False keeps the caller's),
+    physics and command latency. robot_cfg: default the walk model."""
     # MicroDuck's legacy head list includes bearing_roll, a right hip on XgoDuck.
     if "randomize_head_com" in cfg.events:
         cfg.events["randomize_head_com"].params["asset_cfg"].body_names = (
             "neck", "neck_pitch", "yaw_roll_motion", "jaw_soft",
         )
-    cfg.scene.entities = {"robot": deepcopy(XGODUCK_WALK_ROBOT_CFG)}
+    cfg.scene.entities = {"robot": deepcopy(robot_cfg if robot_cfg is not None else XGODUCK_WALK_ROBOT_CFG)}
     # reset_root_state_uniform ADDS these offsets to InitialStateCfg.pos.
     # HOME already leaves 1 mm below the soles; do not add the height again
     # or sample negative offsets that push the feet into the floor.
@@ -466,7 +472,7 @@ def _xgoduck_velocity_cfg(**kwargs):
     )
     # Mutually exclusive sampling: seven independent commands at 10% each,
     # with the remaining 30% uniformly mixing body-frame vx, vy and yaw rate.
-    if not kwargs.get("play", False):
+    if command_mix and not kwargs.get("play", False):
         command = cfg.commands["twist"]
         command.independent_command_fraction = 0.10
         command.rel_standing_envs = 0.10
@@ -856,6 +862,99 @@ register_mjlab_task(
     env_cfg=make_xgoduck_roller_standup_env_cfg(),
     play_env_cfg=make_xgoduck_roller_standup_env_cfg(play=True),
     rl_cfg=XgoduckRollerStandUpRlCfg,
+    runner_cls=MicroduckOnPolicyRunner,
+)
+
+
+
+
+# XgoDuck VelStand (from pollen-robotics/microduck_rl): walking, getting up after a fall and body pose (standing
+# z/roll/pitch) in one policy. MicroDuck's VelStand config + XgoDuck's walking setup on the full-collision get-up model
+# (as StandUp), standing heights shifted to XgoDuck's, and our own checkpoints in the teacher roles (MicroDuck's are
+# trained on another body):
+#   warm start + walk anchor: Velocity-Flat model_5000 (2026-12-16_00-16-34_xgoduck), head yaw trained to ±1.40
+#   stand teacher (fallen frames): StandUp model_8000 (2026-12-15_16-30-20_xgoduck)
+# Both are 61-D obs -> 14 actions with a 512-256-128 actor, the VelStand layout. Override the paths with
+# XGODUCK_VELSTAND_WALK_ANCHOR / XGODUCK_VELSTAND_STAND_TEACHER (relative to the repo root, where training runs).
+# Warm start: MICRODUCK_WARM_START=1 and --agent.resume from the walk checkpoint (counters restart at 0).
+from .microduck_velstand_env_cfg import (  # noqa: E402
+    BODY_NOMINAL_Z as _MICRODUCK_VELSTAND_STAND_Z,
+    TEACHER_MAX_HEAD_YAW_DEFAULT as _TEACHER_MAX_HEAD_YAW,
+    drop_servo_impact_if_no_servo_geoms,
+)
+
+_XGODUCK_VELSTAND_WALK_ANCHOR = os.environ.get(
+    "XGODUCK_VELSTAND_WALK_ANCHOR", "logs/rsl_rl/xgoduck_velocity/2026-12-16_00-16-34_xgoduck/model_5000.pt")
+_XGODUCK_VELSTAND_STAND_TEACHER = os.environ.get(
+    "XGODUCK_VELSTAND_STAND_TEACHER", "logs/rsl_rl/xgoduck_standup/2026-12-15_16-30-20_xgoduck/model_8000.pt")
+# Lying spawn band (trunk z), measured (docker/rocm/velstand_spawn_heights.py, 384 robots dropped lying and settled
+# 2 s at HOME, 2026-12-17): highest settled lying pose MicroDuck 0.0467 (face), XgoDuck 0.0615 (side). MicroDuck's band
+# 0.05-0.09 starts just above its highest pose; shifted by the difference (+0.015) for XgoDuck.
+_XGODUCK_VELSTAND_PRONE_Z = (0.065, 0.105)
+# Sitting spawn band (used only with ENABLE_WIDE_SPAWNS): MicroDuck's 0.06-0.09 shifted by the measured sit heights
+# (XGODUCK_SIT_Z 0.0859 vs MicroDuck SitStand SIT_Z 0.060).
+from .microduck_sitstand_env_cfg import SIT_Z as _MICRODUCK_SIT_Z  # noqa: E402
+
+_XGODUCK_VELSTAND_SIT_Z = (0.06 + XGODUCK_SIT_Z - _MICRODUCK_SIT_Z, 0.09 + XGODUCK_SIT_Z - _MICRODUCK_SIT_Z)
+
+
+def _xgoduck_velstand_cfg(**kwargs):
+    cfg = make_microduck_velstand_env_cfg(**kwargs)
+    robot = deepcopy(XGODUCK_STANDUP_ROBOT_CFG)
+    robot.collisions = (deepcopy(XGODUCK_GETUP_COLLISION),)
+    # VelStand keeps its own command mix (standing share for body control); walking ranges/rewards are XgoDuck's.
+    cfg = _apply_xgoduck_walk(cfg, robot_cfg=robot, command_mix=False, **kwargs)
+
+    # XgoDuck's centred air-time reward, kept at zero while fallen (VelStand's gate).
+    from .xgoduck_walk_rewards import feet_air_time_centered_upright
+    cfg.rewards["air_time"].func = feet_air_time_centered_upright
+
+    dz = XGODUCK_STAND_Z - _MICRODUCK_VELSTAND_STAND_Z  # standing trunk z: XgoDuck 0.139 vs MicroDuck 0.116
+    r = cfg.rewards
+    r["head_pose_bias"].params["gate_height_low"] += dz
+    r["head_pose_bias"].params["gate_height_high"] += dz
+    r["height_progress"].params["ceiling"] += dz
+    r["com_upward_velocity"].params["max_height"] += dz
+    r["fallen_tax"].params["release_z_above"] += dz
+    r["recovery_success"].params["up_z"] += dz
+    if "body_pose_tracking" in r:
+        r["body_pose_tracking"].params["nominal_height"] = XGODUCK_STAND_Z
+    cfg.terminations["fallen_too_long"].params["gate_z_below"] += dz
+    spawn = cfg.events["random_prone_init"].params
+    spawn["prone_z_min"], spawn["prone_z_max"] = _XGODUCK_VELSTAND_PRONE_Z
+    if spawn.get("sit_params"):
+        spawn["sit_params"]["sitting_z_min"], spawn["sit_params"]["sitting_z_max"] = _XGODUCK_VELSTAND_SIT_Z
+    # Contact-rich get-up: XgoDuck StandUp's solver budget.
+    cfg.sim.nconmax = max(cfg.sim.nconmax or 0, 200)
+    cfg.sim.mujoco.iterations = 30
+    cfg.sim.mujoco.ls_iterations = 50
+    return drop_servo_impact_if_no_servo_geoms(cfg)
+
+
+_vs_alg = MicroduckVelStandRlCfg.algorithm
+_vs_bc = dict(_vs_alg.bc_cfg or {})
+_vs_bc.update(
+    checkpoint_path=_XGODUCK_VELSTAND_STAND_TEACHER, wandb_run_path=None, hf_checkpoint=None,
+    anchor_checkpoint_path=_XGODUCK_VELSTAND_WALK_ANCHOR, anchor_wandb_run_path=None, anchor_hf_checkpoint=None,
+    # The yaw remap is tuned to MicroDuck's alpha_walking turn-in-place dead zone; XgoDuck's walk is its own.
+    anchor_yaw_remap=None,
+    # Our teachers saw head yaw up to ±1.40 (walk) and HOME (stand); the head-yaw range is now ±2.96.
+    max_teacher_head_yaw=_TEACHER_MAX_HEAD_YAW,
+)
+XgoduckVelStandRlCfg = replace(
+    MicroduckVelStandRlCfg,
+    algorithm=replace(_vs_alg, bc_cfg=_vs_bc),
+    logger="tensorboard",
+    experiment_name="xgoduck_velstand",
+    run_name="xgoduck",
+    upload_model=False,
+)
+
+register_mjlab_task(
+    task_id="Mjlab-VelStand-Flat-XgoDuck",
+    env_cfg=_xgoduck_velstand_cfg(),
+    play_env_cfg=_xgoduck_velstand_cfg(play=True),
+    rl_cfg=XgoduckVelStandRlCfg,
     runner_cls=MicroduckOnPolicyRunner,
 )
 

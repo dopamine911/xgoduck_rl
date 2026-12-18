@@ -321,6 +321,10 @@ EXPERT_BC_GATE_TILT_DEG = 35.0
 #     (distill.py body routing — separable: the command is in the obs);
 #   - standing-gated z/roll/pitch tracking reward + upright made command-relative
 #     (identical for walking / zero command).
+# xgoduck: head yaw the teachers saw (the old ±1.40 cap); frames beyond it are left to PPO when a config sets
+# max_teacher_head_yaw (microduck_rl fd0fa314). XgoDuck VelStand sets it; MicroDuck's recipe here is c4cf4dad's (off).
+TEACHER_MAX_HEAD_YAW_DEFAULT = 1.40
+
 ENABLE_BODY_CONTROL = True
 BODY_NOMINAL_Z = 0.116             # measured: standing trunk z on allcollisions (fhathosb 0.1158, alpha_stand 0.1157)
 BODY_CMD_MAX_ANGLE = math.radians(12)   # ≈ alpha_stand's trained range (normalizer std 0.10 rad)
@@ -1020,5 +1024,11 @@ def drop_servo_impact_if_no_servo_geoms(cfg: ManagerBasedRlEnvCfg) -> ManagerBas
     cfg.scene.sensors = tuple(s for s in cfg.scene.sensors if s.name != "servo_ground_contact")
     cfg.rewards.pop("servo_impact", None)
     cfg.curriculum.pop("servo_impact_weight", None)
-    print("[velstand] robot model has no *_servo_collision geoms: servo_impact sensor and cost left out")
+    global _SERVO_NOTE_SHOWN
+    if not _SERVO_NOTE_SHOWN:
+        print("[velstand] robot model has no *_servo_collision geoms: servo_impact sensor and cost left out")
+        _SERVO_NOTE_SHOWN = True
     return cfg
+
+
+_SERVO_NOTE_SHOWN = False
