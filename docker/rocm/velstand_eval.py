@@ -40,7 +40,7 @@ class Actor(torch.nn.Module):
         return x
 
 
-def make(prone, head_yaw):
+def make(prone, head_yaw, spawn=None):
     cfg = load_env_cfg("Mjlab-VelStand-Flat-XgoDuck")
     cfg.scene.num_envs = N
     cfg.episode_length_s = 60.0
@@ -52,6 +52,7 @@ def make(prone, head_yaw):
     cfg.commands["head_pose"].ranges = ((-1.10, 1.10), (-1.10, 1.10), (-head_yaw, head_yaw), (-0.31, 0.31))
     cfg.commands["body_pose"].ranges = ((-0.002, 0.002),) * 3 + ((-0.02, 0.02),) * 3
     cfg.events["random_prone_init"].params["prone_prob"] = 1.0 if prone else 0.0
+    cfg.events["random_prone_init"].params.update(spawn or {})
     return ManagerBasedRlEnv(cfg=cfg, device=DEV)
 
 
@@ -68,17 +69,19 @@ for head_yaw in (1.40, 2.96):
     print(f"walk, head yaw ±{head_yaw:.2f}: fell {fell.float().mean():.1%} of {N} in 20 s; xy tracking error while up "
           f"{float(err.sum() / (~fell).sum().clamp(min=1) / n):.3f} m/s")
     env.close()
-env = make(True, 1.40)
-up_z = env.cfg.rewards["recovery_success"].params["up_z"]
-obs, _ = env.reset(); robot = env.scene["robot"]
-first = torch.full((N,), float("nan"), device=DEV); t = 0.0
-for _ in range(int(8.0 / env.step_dt)):
-    obs, *_ = env.step(pol(obs["actor"])); t += env.step_dt
-    z = robot.data.root_link_pos_w[:, 2] - env.scene.env_origins[:, 2]
-    is_up = (-robot.data.projected_gravity_b[:, 2] > math.cos(math.radians(25))) & (z > up_z)
-    first = torch.where(torch.isnan(first) & is_up, torch.full_like(first, t), first)
-ok = ~torch.isnan(first)
-q = torch.quantile(first[ok], torch.tensor([0.5, 0.9], device=DEV)).tolist() if ok.any() else [float("nan")] * 2
-print(f"get-up from lying: up at the end {is_up.float().mean():.1%}, ever up {ok.float().mean():.1%}; "
-      f"time to first up p50 {q[0]:.2f} s p90 {q[1]:.2f} s")
-env.close()
+# Lying spawns: VelStand's own (face-down / side) and face-up only (face_down_prob 0, side_prob 0).
+for label, spawn in (("face-down/side", {}), ("face-up", {"face_down_prob": 0.0, "side_prob": 0.0})):
+    env = make(True, 1.40, spawn)
+    up_z = env.cfg.rewards["recovery_success"].params["up_z"]
+    obs, _ = env.reset(); robot = env.scene["robot"]
+    first = torch.full((N,), float("nan"), device=DEV); t = 0.0
+    for _ in range(int(8.0 / env.step_dt)):
+        obs, *_ = env.step(pol(obs["actor"])); t += env.step_dt
+        z = robot.data.root_link_pos_w[:, 2] - env.scene.env_origins[:, 2]
+        is_up = (-robot.data.projected_gravity_b[:, 2] > math.cos(math.radians(25))) & (z > up_z)
+        first = torch.where(torch.isnan(first) & is_up, torch.full_like(first, t), first)
+    ok = ~torch.isnan(first)
+    q = torch.quantile(first[ok], torch.tensor([0.5, 0.9], device=DEV)).tolist() if ok.any() else [float("nan")] * 2
+    print(f"get-up from lying {label}: up at the end {is_up.float().mean():.1%}, ever up {ok.float().mean():.1%}; "
+          f"time to first up p50 {q[0]:.2f} s p90 {q[1]:.2f} s")
+    env.close()
