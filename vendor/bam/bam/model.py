@@ -149,7 +149,10 @@ class Model:
             )
 
         # Static friction
-        frictionloss = self.friction_base.value
+        # "+ 0.0" makes a new value: the in-place += below would otherwise
+        # modify friction_base itself when it is an array (per-joint parameters).
+        # (Rhoban/bam 7aa9bb8, xl330m288t-mg-rl, 2026-11-10; via pollen-robotics/microduck_rl 0cbe40ae.)
+        frictionloss = self.friction_base.value + 0.0
         if self.load_dependent:
             if self.directional:
                 frictionloss += gearbox_torque
