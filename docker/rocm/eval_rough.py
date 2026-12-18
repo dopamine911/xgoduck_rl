@@ -25,6 +25,12 @@ envs = int(sys.argv[2]) if len(sys.argv) > 2 else 512
 band = {"hard": (0.7, 1.0), "easy": (0.0, 0.3), "all": (0.0, 1.0)}[sys.argv[3] if len(sys.argv) > 3 else "hard"]
 agent = load_rl_cfg(TASK)
 base = load_env_cfg(TASK)
+# EVAL_SEED=<n>: fixed seed for the evaluation env (terrain draws, commands, randomisation). Unset: the env's default
+# (None: a different draw every evaluation, part of the run-to-run spread).
+import os
+if os.environ.get("EVAL_SEED"):
+    base.seed = int(os.environ["EVAL_SEED"])
+    print(f"eval seed {base.seed}")
 names = list(base.scene.terrain.terrain_generator.sub_terrains)
 
 for name in names:

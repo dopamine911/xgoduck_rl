@@ -35,11 +35,18 @@ try: seed = int(re.search(r"^seed:\s*(\d+)", open(os.path.join(d, "params", "age
 except Exception: pass
 res = {}
 for line in open(evals):
-    m = re.match(r"(\S+)\s+difficulty \(([\d.]+), ([\d.]+)\): fell\s+([\d.]+)% of (\d+), linear velocity error ([\d.]+) m/s, yaw-rate error ([\d.]+)", line)
+    m = re.match(r"(?:seed(\d+) )?(\S+)\s+difficulty \(([\d.]+), ([\d.]+)\): fell\s+([\d.]+)% of (\d+), linear velocity error ([\d.]+) m/s, yaw-rate error ([\d.]+)", line)
     if m:
-        band = "hard" if m.group(2) == "0.7" else "easy" if m.group(2) == "0.0" else f"{m.group(2)}-{m.group(3)}"
-        res.setdefault(band, {})[m.group(1)] = {"fell_pct": float(m.group(4)), "robots": int(m.group(5)),
-                                               "lin_err": float(m.group(6)), "yaw_err": float(m.group(7))}
+        band = "hard" if m.group(3) == "0.7" else "easy" if m.group(3) == "0.0" else f"{m.group(3)}-{m.group(4)}"
+        r = res.setdefault(band, {}).setdefault(m.group(2), {"fell_pct_runs": [], "seeds": [], "robots": int(m.group(6)),
+                                                               "lin_err_runs": [], "yaw_err_runs": []})
+        r["fell_pct_runs"].append(float(m.group(5))); r["seeds"].append(int(m.group(1)) if m.group(1) else None)
+        r["lin_err_runs"].append(float(m.group(7))); r["yaw_err_runs"].append(float(m.group(8)))
+for band in res.values():
+    for r in band.values():
+        r["fell_pct"] = round(sum(r["fell_pct_runs"]) / len(r["fell_pct_runs"]), 3)
+        r["lin_err"] = round(sum(r["lin_err_runs"]) / len(r["lin_err_runs"]), 4)
+        r["yaw_err"] = round(sum(r["yaw_err_runs"]) / len(r["yaw_err_runs"]), 4)
 resume = os.environ.get("EXP_RESUME", "")
 m = {
   "label": E["M_LABEL"], "status": E["M_STATUS"], "reason": E["M_REASON"], "host": socket.gethostname(),
@@ -80,7 +87,8 @@ until D=$(sed 's/\x1b\[[0-9;]*m//g' "$L" 2>/dev/null | grep -oE 'Logging experim
   sleep 10
 done
 D="$REPO/$D"
-RUN="docker run --rm --device /dev/kfd --device /dev/dri --group-add 44 --group-add 991 -e HIP_VISIBLE_DEVICES=${CARD:-1} -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 ${XGODUCK_SLOPE_TERRAIN:+-e XGODUCK_SLOPE_TERRAIN=$XGODUCK_SLOPE_TERRAIN} -v $REPO:/work -v $HOME/.cache/xgoduck/kc-${IMG//[:\/]/-}-w64:/root/.cache/warp $IMG"
+RUNB="docker run --rm --device /dev/kfd --device /dev/dri --group-add 44 --group-add 991 -e HIP_VISIBLE_DEVICES=${CARD:-1} -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 ${XGODUCK_SLOPE_TERRAIN:+-e XGODUCK_SLOPE_TERRAIN=$XGODUCK_SLOPE_TERRAIN} -v $REPO:/work -v $HOME/.cache/xgoduck/kc-${IMG//[:\/]/-}-w64:/root/.cache/warp"
+RUN="$RUNB $IMG"
 dv=/sys/bus/pci/devices/${PCI:-0000:0b:00.0}; mk=${MEMKIND:-vram}
 # 3. watch it
 while running "$C"; do
@@ -98,9 +106,22 @@ F=$(ls "$D" 2>/dev/null | grep -E '^model_[0-9]+\.pt$' | sort -V | tail -1)
 R=/work/${D#$REPO/}
 echo "final checkpoint $F"
 # 4. evaluate, video
-for band in hard easy; do $RUN python docker/rocm/eval_rough.py $R/$F ${EVAL_ENVS:-512} $band 2>&1 | grep -E "difficulty|Error|Traceback" | tee -a "$EVALS"; done
+# Hard band on fixed eval seeds EVAL_SEEDS (default 1 2 3: the same draws for every run, averaged: one unseeded eval
+# varied ~2 points, 2026-12-18), easy band on the first seed.
+SEEDS=${EVAL_SEEDS:-1 2 3}; NS=$(echo $SEEDS | wc -w)
+for sd in $SEEDS; do $RUNB -e EVAL_SEED=$sd $IMG python docker/rocm/eval_rough.py $R/$F ${EVAL_ENVS:-512} hard 2>&1 | grep -E "difficulty|Error|Traceback" | sed "s/^/seed$sd /" | tee -a "$EVALS"; done
+$RUNB -e EVAL_SEED=${SEEDS%% *} $IMG python docker/rocm/eval_rough.py $R/$F ${EVAL_ENVS:-512} easy 2>&1 | grep -E "difficulty|Error|Traceback" | sed "s/^/seed${SEEDS%% *} /" | tee -a "$EVALS"
 grep -qE "Error|Traceback" "$EVALS" && fail "evaluation error"
-[ $(grep -c "difficulty" "$EVALS") -ge 8 ] || fail "evaluation incomplete ($(grep -c difficulty "$EVALS") of 8 terrain lines)"
+[ $(grep -c "difficulty" "$EVALS") -ge $(( 4 * (NS + 1) )) ] || fail "evaluation incomplete ($(grep -c difficulty "$EVALS") of $(( 4 * (NS + 1) )) terrain lines)"
+python3 - "$EVALS" <<'PY'
+import re, sys, collections
+runs = collections.defaultdict(list)
+for line in open(sys.argv[1]):
+    m = re.match(r"seed(\d+) (\S+)\s+difficulty \(0.7, 1.0\): fell\s+([\d.]+)%", line)
+    if m: runs[m.group(2)].append(float(m.group(3)))
+tot = [sum(runs[t][i] for t in ("pyramid_stairs", "random_grid", "pyramid_slope")) for i in range(min(len(runs[t]) for t in ("pyramid_stairs", "random_grid", "pyramid_slope")))] if runs else []
+print("hard, mean over seeds: " + ", ".join(f"{t} {sum(v)/len(v):.2f}" for t, v in runs.items()) + f"; total {sum(tot)/len(tot):.2f} (per seed {[round(x, 1) for x in tot]})" if tot else "hard: no results")
+PY
 VIDEO=""
 $RUN bash -c "python docker/rocm/play_video.py Mjlab-Velocity-Rough-XgoDuck $R/$F 500 4 >/dev/null 2>&1 && mv $R/videos/play/rl-video-step-0.mp4 $R/videos/play/${F%.pt}.mp4 && chmod -R a+rwx $R/videos" && VIDEO="$D/videos/play/${F%.pt}.mp4" && echo "video $VIDEO" || echo "video failed"
 finish
