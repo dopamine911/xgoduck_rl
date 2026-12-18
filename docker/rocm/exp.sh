@@ -5,6 +5,7 @@
 #   docker/rocm/exp.sh <label> [VAR=value ...]
 #   e.g. docker/rocm/exp.sh mixed-slope50 XGODUCK_ROUGH_TERRAIN=curriculum-mixed \
 #          XGODUCK_ROUGH_PROPORTIONS=flat=0.05,pyramid_stairs=0.2,random_grid=0.25,pyramid_slope=0.5
+# Extra train flags: EXTRA_TRAIN_ARGS="--env.seed 7".
 # On marvin (APU): CARD=0 PCI=0000:c5:00.0 MEMKIND=gtt MEMLIMIT=110000 IMAGE=xgoduck-rocm10:0.3 docker/rocm/exp.sh ...
 # Training mode first on that host (`lab training-mode on --only zaphod|marvin`).
 set -u
@@ -12,6 +13,6 @@ LABEL=$1; shift
 mkdir -p ~/.cache/xgoduck; S=~/.cache/xgoduck/exp-$LABEL.stamp; touch $S
 echo "$LABEL: $(date '+%F %H:%M') start; settings: $*"
 ( cd "$(dirname "$0")/../.." && env "$@" NJMAX=512 setsid nohup docker/rocm/train.sh Mjlab-Velocity-Rough-XgoDuck --agent.resume True \
-    --agent.load-run ${LOAD_RUN:-2026-12-16_15-54-57_xgoduck} --agent.load-checkpoint ${LOAD_CKPT:-model_5000.pt} --agent.max-iterations ${ITERS:-1500} \
+    --agent.load-run ${LOAD_RUN:-2026-12-16_15-54-57_xgoduck} --agent.load-checkpoint ${LOAD_CKPT:-model_5000.pt} --agent.max-iterations ${ITERS:-1500} ${EXTRA_TRAIN_ARGS:-} \
     > ~/.cache/xgoduck/exp-$LABEL.launch 2>&1 < /dev/null & )
 EVAL_ENVS=${EVAL_ENVS:-1024} "$(dirname "$0")/phase-end.sh" $S $LABEL
