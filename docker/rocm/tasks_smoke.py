@@ -1,5 +1,6 @@
 """Build every XgoDuck task's training env and step it with random actions (catches API breaks, e.g. after a
 mjlab patch). python docker/rocm/tasks_smoke.py [envs=64] [steps=100]"""
+import os
 import sys
 import traceback
 
@@ -12,7 +13,8 @@ from mjlab.tasks.registry import list_tasks, load_env_cfg
 envs = int(sys.argv[1]) if len(sys.argv) > 1 else 64
 steps = int(sys.argv[2]) if len(sys.argv) > 2 else 100
 bad = 0
-for task in sorted(t for t in list_tasks() if "XgoDuck" in t):
+pattern = os.environ.get("SMOKE_TASKS", "XgoDuck")  # substring filter; e.g. SMOKE_TASKS=VelStand
+for task in sorted(t for t in list_tasks() if pattern in t):
     try:
         cfg = load_env_cfg(task)
         cfg.scene.num_envs = envs
