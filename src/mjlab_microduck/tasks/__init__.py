@@ -456,6 +456,11 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
     cfg.rewards["track_angular_velocity"].params.update(std=0.48, xy_std=math.sqrt(0.5))
     cfg.rewards["track_linear_velocity"].params["std"] = 0.22
     cfg.rewards["foot_swing_height"].weight = -0.25
+    # XGODUCK_FOOT_TARGET=0.03: foot lift target (m) of foot_clearance and foot_swing_height (default 0.02). Hard
+    # stairs are up to 1.5 cm per step and bumps up to 1 cm (Velocity-Rough), so 2 cm leaves 5 mm over a stair edge.
+    if os.environ.get("XGODUCK_FOOT_TARGET"):
+        for _name in ("foot_clearance", "foot_swing_height"):
+            cfg.rewards[_name].params["target_height"] = float(os.environ["XGODUCK_FOOT_TARGET"])
     from .xgoduck_walk_rewards import feet_air_time_centered, joint_pos_soft_limit_count
     cfg.rewards["air_time"].func = feet_air_time_centered
     cfg.rewards["air_time"].params.update(
