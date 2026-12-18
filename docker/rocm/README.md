@@ -51,6 +51,12 @@ comparison, a MicroDuck paper reports ~68,000 steps/s on an RTX 5090 (arXiv 2611
 - `src/mjlab_microduck/amd_graphs.py`: decides mjlab's GPU-graph check on HIP (mjlab 1.3.0's reads `wp.context`, gone
   in Warp 1.16). Graphs stay off: the fork's capture paths fail or change the physics, and replay was slower.
 
+- `docker/rocm/mjlab-1.3.0-reset-fixes.patch` (image 0.4): mjlab 1.6.0's partial-reset fixes (#1139, #1141, #1140,
+  #1148, #1145) cherry-picked onto the pinned mjlab 1.3.0: a partial reset no longer advances other envs' commands,
+  observation history or interval-event timers, and auto-reset equals an explicit reset(). 17 of the 19 tests those
+  commits added pass (the 2 others test a motion-tracking refresh from mjlab 1.5, left out). xgoduck's command terms
+  take the new `env_ids` argument; `tasks_smoke.py` builds and steps all 13 XgoDuck tasks.
+
 ## Known issues (AMD forks)
 
 - AMD-Ecosystem/warp v1.16.1-amd0 does not compile for gfx1201 with ROCm 7.2's compiler (both WMMA builtin families

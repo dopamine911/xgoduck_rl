@@ -59,8 +59,8 @@ class StartupVelocityCommand(VelocityCommandCommandOnly):
             flag[env_ids] = False
         self.vel_command_w[env_ids] = self.vel_command_b[env_ids]
 
-    def _update_command(self):
-        super()._update_command()
+    def _update_command(self, env_ids=None):
+        super()._update_command(env_ids)  # env_ids: mjlab #1139 backport; this update is a pure function of state, so all envs are refreshed
         ids = (self.scenario_bucket == 7).nonzero().flatten()
         moving = self.time_left[ids] <= self.startup_move_duration[ids]
         self.is_standing_env[ids] = ~moving

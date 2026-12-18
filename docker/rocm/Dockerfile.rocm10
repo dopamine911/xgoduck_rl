@@ -7,7 +7,7 @@
 # Warp compiles the simulator's kernels at run time with the ROCm it loads, so this also changes the compiler for every
 # MuJoCo Warp kernel.
 #
-#   docker build -t xgoduck-rocm10:0.3 -f docker/rocm/Dockerfile.rocm10 .
+#   docker build -t xgoduck-rocm10:0.4 -f docker/rocm/Dockerfile.rocm10 .
 # Train with docker/rocm/train.sh (it sets the solver options measured on the R9700).
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
@@ -47,6 +47,13 @@ RUN git clone https://github.com/AMD-Ecosystem/mujoco_warp /opt/src/mujoco_warp 
 
 COPY docker/rocm/requirements-rocm.txt /tmp/requirements-rocm.txt
 RUN pip install --no-deps -r /tmp/requirements-rocm.txt
+
+# mjlab 1.3.0 + the partial-reset fixes of mjlab 1.6.0 (#1139, #1141, #1140, #1148, #1145), cherry-picked onto v1.3.0:
+# a partial reset no longer advances other envs' commands, observation history or event timers, and auto-reset equals
+# an explicit reset(). Tracking-task hunks that depend on a 1.5 fix are left out. Command terms must accept env_ids.
+COPY docker/rocm/mjlab-1.3.0-reset-fixes.patch /opt/src/
+RUN cd /opt/venv/lib/python3.12/site-packages && git apply -p2 /opt/src/mjlab-1.3.0-reset-fixes.patch \
+    && python -c "import inspect, mjlab.managers.command_manager as c; assert 'env_ids' in inspect.signature(c.CommandTerm.compute).parameters"
 WORKDIR /work
 COPY . /work
 RUN pip install --no-deps -e vendor/bam -e . \

@@ -4907,7 +4907,7 @@ class RelativeHeadingVelocityCommand(VelocityCommandCommandOnly):
         # Zero ang_vel slot; _update_command will fill it each step
         self.vel_command_b[env_ids, 2] = 0.0
 
-    def _update_command(self) -> None:
+    def _update_command(self, env_ids=None) -> None:  # env_ids: mjlab #1139 backport (pure / no-op here)
         # Do NOT call super()._update_command() — it would run the heading
         # proportional controller and overwrite cmd[2] with a yaw rate.
         # Instead recompute heading error from scratch each step.
@@ -5297,7 +5297,9 @@ class GroundPickPhaseCommand(UniformVelocityCommand):
     def command(self) -> torch.Tensor:
         return self.vel_command_b
 
-    def compute(self, dt: float) -> None:
+    def compute(self, dt, env_ids=None) -> None:
+        # mjlab #1139/#1148 backport: dt is 0 on the reset path and a per-env tensor (0 for just-reset envs) on
+        # auto-reset steps, so the element-wise phase advance below only moves the envs that should move.
         self._gp_phase = (self._gp_phase + dt / self._period) % 1.0
         self.vel_command_b[:, 0] = torch.cos(2 * torch.pi * self._gp_phase)
         self.vel_command_b[:, 1] = torch.sin(2 * torch.pi * self._gp_phase)
@@ -5314,7 +5316,7 @@ class GroundPickPhaseCommand(UniformVelocityCommand):
     def _resample_command(self, env_ids: torch.Tensor) -> None:
         pass  # Phase is continuous; no resampling needed
 
-    def _update_command(self) -> None:
+    def _update_command(self, env_ids=None) -> None:  # env_ids: mjlab #1139 backport (pure / no-op here)
         pass  # Updated in compute()
 
     def _update_metrics(self) -> None:
@@ -5384,7 +5386,7 @@ class UniformPoseCommand(CommandTerm):
     def _update_metrics(self) -> None:
         pass
 
-    def _update_command(self) -> None:
+    def _update_command(self, env_ids=None) -> None:  # env_ids: mjlab #1139 backport (pure / no-op here)
         pass
 
     def _resample_command(self, env_ids: torch.Tensor) -> None:
@@ -6633,8 +6635,10 @@ class SitStandCommand(UniformVelocityCommand):
             (self._stand_z - z) / max(self._stand_z - self._sit_z, 1e-6), 0.0, 1.0
         )
 
-    def compute(self, dt: float) -> None:
-        super().compute(dt)
+    def compute(self, dt, env_ids=None) -> None:
+        # mjlab #1139/#1148 backport: dt is 0 on the reset path and a per-env tensor on auto-reset steps; the
+        # element-wise slew below then leaves those envs unchanged.
+        super().compute(dt, env_ids)
         # Episode-start re-init of the blend from the ACTUAL trunk height.
         # Done here (not in reset()) because the command manager resets BEFORE
         # the set_ground_state event teleports the robot, so reset() would read
@@ -6648,7 +6652,7 @@ class SitStandCommand(UniformVelocityCommand):
         delta = self.vel_command_b[:, 0] - self._alpha
         self._alpha += torch.clamp(delta, -step, step)
 
-    def _update_command(self) -> None:
+    def _update_command(self, env_ids=None) -> None:  # env_ids: mjlab #1139 backport (pure / no-op here)
         pass  # No heading controller / standing-env machinery.
 
     def _update_metrics(self) -> None:

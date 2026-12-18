@@ -98,8 +98,8 @@ class XgoduckSwizzleCommand(mdp.RelativeHeadingVelocityCommand):
         self._target_heading_w[env_ids] = yaw + self.vel_command_b[env_ids, 2]
         self.vel_command_w[env_ids] = self.vel_command_b[env_ids]
 
-    def _update_command(self) -> None:
-        super()._update_command()
+    def _update_command(self, env_ids=None) -> None:
+        super()._update_command(env_ids)  # env_ids: mjlab #1139 backport; this update is a pure function of state, so all envs are refreshed
         # The relative-heading parent recomputes slot 2 for every environment.
         # Enforce the sampled mode after it so stand/straight stay exactly zero.
         self.vel_command_b[~self.is_heading_env, 2] = 0.0

@@ -1,0 +1,612 @@
+diff --git a/src/mjlab/entity/entity.py b/src/mjlab/entity/entity.py
+index d9880f0aa..e4c1a0471 100644
+--- a/src/mjlab/entity/entity.py
++++ b/src/mjlab/entity/entity.py
+@@ -63,6 +63,19 @@ class EntityIndexing:
+     return self.bodies[0].id
+ 
+ 
++def _outer_index(
++  env_ids: torch.Tensor | slice, ids: torch.Tensor | slice
++) -> tuple[torch.Tensor | slice, torch.Tensor | slice]:
++  """Make [env_ids, ids] select the outer product when both are tensors.
++
++  Plain [tensor, tensor] indexing pairs the ids elementwise, which silently
++  writes a diagonal whenever the shapes happen to broadcast.
++  """
++  if isinstance(env_ids, torch.Tensor) and isinstance(ids, torch.Tensor):
++    return env_ids[:, None], ids
++  return env_ids, ids
++
++
+ @dataclass
+ class EntityCfg:
+   @dataclass
+@@ -990,6 +1003,7 @@ class Entity:
+       env_ids = slice(None)
+     if joint_ids is None:
+       joint_ids = slice(None)
++    env_ids, joint_ids = _outer_index(env_ids, joint_ids)
+     self._data.joint_pos_target[env_ids, joint_ids] = position
+ 
+   def set_joint_velocity_target(
+@@ -1009,6 +1023,7 @@ class Entity:
+       env_ids = slice(None)
+     if joint_ids is None:
+       joint_ids = slice(None)
++    env_ids, joint_ids = _outer_index(env_ids, joint_ids)
+     self._data.joint_vel_target[env_ids, joint_ids] = velocity
+ 
+   def set_joint_effort_target(
+@@ -1028,6 +1043,7 @@ class Entity:
+       env_ids = slice(None)
+     if joint_ids is None:
+       joint_ids = slice(None)
++    env_ids, joint_ids = _outer_index(env_ids, joint_ids)
+     self._data.joint_effort_target[env_ids, joint_ids] = effort
+ 
+   def set_tendon_len_target(
+@@ -1047,6 +1063,7 @@ class Entity:
+       env_ids = slice(None)
+     if tendon_ids is None:
+       tendon_ids = slice(None)
++    env_ids, tendon_ids = _outer_index(env_ids, tendon_ids)
+     self._data.tendon_len_target[env_ids, tendon_ids] = length
+ 
+   def set_tendon_vel_target(
+@@ -1066,6 +1083,7 @@ class Entity:
+       env_ids = slice(None)
+     if tendon_ids is None:
+       tendon_ids = slice(None)
++    env_ids, tendon_ids = _outer_index(env_ids, tendon_ids)
+     self._data.tendon_vel_target[env_ids, tendon_ids] = velocity
+ 
+   def set_tendon_effort_target(
+@@ -1085,6 +1103,7 @@ class Entity:
+       env_ids = slice(None)
+     if tendon_ids is None:
+       tendon_ids = slice(None)
++    env_ids, tendon_ids = _outer_index(env_ids, tendon_ids)
+     self._data.tendon_effort_target[env_ids, tendon_ids] = effort
+ 
+   def set_site_effort_target(
+@@ -1104,6 +1123,7 @@ class Entity:
+       env_ids = slice(None)
+     if site_ids is None:
+       site_ids = slice(None)
++    env_ids, site_ids = _outer_index(env_ids, site_ids)
+     self._data.site_effort_target[env_ids, site_ids] = effort
+ 
+   def write_external_wrench_to_sim(
+diff --git a/src/mjlab/envs/manager_based_rl_env.py b/src/mjlab/envs/manager_based_rl_env.py
+index 0d5b1b51f..3ec526cef 100644
+--- a/src/mjlab/envs/manager_based_rl_env.py
++++ b/src/mjlab/envs/manager_based_rl_env.py
+@@ -191,6 +191,8 @@ class ManagerBasedRlEnv:
+     self._manual_reset_pending = torch.zeros(
+       self.cfg.scene.num_envs, dtype=torch.bool, device=device
+     )
++    # Scratch buffer for per-env command dt; see step().
++    self._command_dt = torch.zeros(self.cfg.scene.num_envs, device=device)
+ 
+     # Initialize scene and simulation.
+     self.scene = Scene(self.cfg.scene, device=device)
+@@ -363,9 +365,15 @@ class ManagerBasedRlEnv:
+     self._reset_idx(env_ids)
+     self.scene.write_data_to_sim()
+     self.sim.forward()
+-    self.command_manager.compute(dt=0.0)
++    # Scoped to env_ids so a partial reset does not advance stateful commands in the
++    # other envs.
++    self.command_manager.compute(dt=0.0, env_ids=env_ids)
+     self.sim.sense()
+-    self.obs_buf = self.observation_manager.compute(update_history=True)
++    # Scoped to env_ids: only the reset envs' history/delay buffers receive
++    # the post-reset frame; other envs' observation timelines are untouched.
++    self.obs_buf = self.observation_manager.compute(
++      update_history=True, env_ids=env_ids
++    )
+     self.recorder_manager.record_post_reset(env_ids)
+     return self.obs_buf, self.extras
+ 
+@@ -387,20 +395,30 @@ class ManagerBasedRlEnv:
+     for *all* envs: non-reset envs pick up post-decimation kinematics, reset envs
+     pick up post-reset kinematics.
+ 
+-    The tradeoff is that termination and reward managers see derived quantities that
+-    are stale by one physics substep (the last ``mj_step`` ran ``mj_forward`` from
+-    *pre*-integration ``qpos``). In practice, the staleness is negligible for reward
+-    shaping and termination checks. Critically, the staleness is *consistent*: every
+-    env, every step, always sees the same lag, so the MDP is well-defined and the
+-    value function can learn the correct mapping.
++    The tradeoff is that termination, reward, and step/interval event managers see
++    derived quantities that are stale by one physics substep (the last ``mj_step``
++    ran ``mj_forward`` from *pre*-integration ``qpos``). In practice, the staleness
++    is negligible for reward shaping, termination checks, and event perturbations.
++    Critically, the staleness is *consistent*: every env, every step, always sees
++    the same lag, so the MDP is well-defined and the value function can learn the
++    correct mapping.
++
++    **Auto-reset parity.** Auto-reset reproduces the explicit ``reset()`` flow:
++    events fire on the terminal state before the reset, and freshly reset envs
++    advance commands with ``dt=0`` so their timers start full.
+ 
+     .. note::
+ 
+-      Event and command authors do not need to call ``sim.forward()`` themselves.
+-      This method handles it. The only constraint is: do not read derived quantities
+-      (``root_link_pose_w``, ``body_link_vel_w``, etc.) in the same function that
+-      writes state (``write_root_state_to_sim``, ``write_joint_state_to_sim``,
+-      etc.). See :ref:`faq` for details.
++      Reset-mode events and reset-path command resamples do not need to call
++      ``sim.forward()`` themselves; the single call above runs after them. Step
++      and interval events and command updates run *after* that call, so if they
++      write sim state they must refresh derived quantities themselves (see
++      ``MotionCommand._update_command``), and a plain state write (e.g. a
++      velocity push) is visible to qpos/qvel-backed reads this step but to
++      derived quantities only next step. In all cases, do not read derived
++      quantities (``root_link_pose_w``, ``body_link_vel_w``, etc.) in the same
++      function that writes state (``write_root_state_to_sim``,
++      ``write_joint_state_to_sim``, etc.). See :ref:`faq` for details.
+     """
+     if not self.cfg.auto_reset and torch.any(self._manual_reset_pending):
+       pending_ids = self._manual_reset_pending.nonzero(as_tuple=False).squeeze(-1)
+@@ -433,6 +451,14 @@ class ManagerBasedRlEnv:
+     self.reward_buf = self.reward_manager.compute(dt=self.step_dt)
+     self.metrics_manager.compute()
+ 
++    # Events fire before auto-reset, on the terminal state, matching the
++    # explicit flow. Staleness and forward() rules are the same as for
++    # termination/reward (see docstring above).
++    if "step" in self.event_manager.available_modes:
++      self.event_manager.apply(mode="step", dt=self.step_dt)
++    if "interval" in self.event_manager.available_modes:
++      self.event_manager.apply(mode="interval", dt=self.step_dt)
++
+     # Reset envs that terminated/timed-out and log the episode info.
+     reset_env_ids = self.reset_buf.nonzero(as_tuple=False).squeeze(-1)
+     if self.cfg.auto_reset and len(reset_env_ids) > 0:
+@@ -446,12 +472,15 @@ class ManagerBasedRlEnv:
+     # the freshly written reset state.
+     self.sim.forward()
+ 
+-    self.command_manager.compute(dt=self.step_dt)
+-
+-    if "step" in self.event_manager.available_modes:
+-      self.event_manager.apply(mode="step", dt=self.step_dt)
+-    if "interval" in self.event_manager.available_modes:
+-      self.event_manager.apply(mode="interval", dt=self.step_dt)
++    # Pass dt=0 for freshly reset envs so their command timers start full,
++    # matching reset().
++    if self.cfg.auto_reset and len(reset_env_ids) > 0:
++      command_dt = self._command_dt
++      command_dt.fill_(self.step_dt)
++      command_dt[reset_env_ids] = 0.0
++      self.command_manager.compute(dt=command_dt)
++    else:
++      self.command_manager.compute(dt=self.step_dt)
+ 
+     self.sim.sense()
+     self.obs_buf = self.observation_manager.compute(update_history=True)
+diff --git a/src/mjlab/managers/command_manager.py b/src/mjlab/managers/command_manager.py
+index afa0d6e0b..950a34b43 100644
+--- a/src/mjlab/managers/command_manager.py
++++ b/src/mjlab/managers/command_manager.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import abc
++import inspect
+ from collections.abc import Callable
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Any, Sequence
+@@ -50,6 +51,7 @@ class CommandTerm(ManagerTermBase):
+   def __init__(self, cfg: CommandTermCfg, env: ManagerBasedRlEnv):
+     self.cfg = cfg
+     super().__init__(env)
++    self._check_update_command_signature()
+     self.metrics = dict()
+     self.time_left = torch.zeros(self.num_envs, device=self.device)
+     self.command_counter = torch.zeros(
+@@ -106,13 +108,44 @@ class CommandTerm(ManagerTermBase):
+     self._resample(env_ids)
+     return extras
+ 
+-  def compute(self, dt: float) -> None:
++  def compute(
++    self, dt: float | torch.Tensor, env_ids: torch.Tensor | None = None
++  ) -> None:
++    """Advance the command state by dt.
++
++    With env_ids=None (the per-step path) all envs are updated; with env_ids
++    (the reset path) timers and the command update are scoped to those envs.
++    Metrics are always refreshed.
++
++    dt may be a scalar (all envs) or a per-env tensor (auto-reset path,
++    where freshly reset envs get zero to keep their timers full). A tensor
++    dt requires env_ids=None.
++    """
+     self._update_metrics()
+-    self.time_left -= dt
+-    resample_env_ids = (self.time_left <= 0.0).nonzero().flatten()
++    if env_ids is None:
++      self.time_left -= dt
++      resample_env_ids = (self.time_left <= 0.0).nonzero().flatten()
++    else:
++      assert not isinstance(dt, torch.Tensor)
++      self.time_left[env_ids] -= dt
++      resample_env_ids = env_ids[self.time_left[env_ids] <= 0.0]
+     if len(resample_env_ids) > 0:
+       self._resample(resample_env_ids)
+-    self._update_command()
++    self._update_command(env_ids)
++
++  def _check_update_command_signature(self) -> None:
++    """Fail fast with a migration hint for terms with the old signature."""
++    try:
++      sig = inspect.signature(self._update_command)
++    except (TypeError, ValueError):
++      return
++    if len(sig.parameters) == 0:
++      raise TypeError(
++        f"{type(self).__name__}._update_command must accept env_ids: "
++        "_update_command(self, env_ids: torch.Tensor | None). It receives "
++        "None on the per-step update and the reset env ids on reset(); "
++        "scope per-step state advances to env_ids."
++      )
+ 
+   def _resample(self, env_ids: torch.Tensor) -> None:
+     if len(env_ids) != 0:
+@@ -133,8 +166,13 @@ class CommandTerm(ManagerTermBase):
+     raise NotImplementedError
+ 
+   @abc.abstractmethod
+-  def _update_command(self) -> None:
+-    """Update the command based on the current state."""
++  def _update_command(self, env_ids: torch.Tensor | None) -> None:
++    """Update the command based on the current state.
++
++    env_ids is None on the per-step update (all envs) and the reset env ids on reset().
++    Scope per-step state advances (e.g. a motion frame index) to env_ids; pure
++    functions of the current state may ignore it.
++    """
+     raise NotImplementedError
+ 
+ 
+@@ -246,9 +284,9 @@ class CommandManager(ManagerBase):
+         extras[f"Metrics/{name}/{metric_name}"] = metric_value
+     return extras
+ 
+-  def compute(self, dt: float):
++  def compute(self, dt: float | torch.Tensor, env_ids: torch.Tensor | None = None):
+     for term in self._terms.values():
+-      term.compute(dt)
++      term.compute(dt, env_ids)
+ 
+   def get_command(self, name: str) -> torch.Tensor:
+     return self._terms[name].command
+@@ -320,7 +358,9 @@ class NullCommandManager:
+   def reset(self, env_ids: torch.Tensor | None = None) -> dict[str, torch.Tensor]:
+     return {}
+ 
+-  def compute(self, dt: float) -> None:
++  def compute(
++    self, dt: float | torch.Tensor, env_ids: torch.Tensor | None = None
++  ) -> None:
+     pass
+ 
+   def get_command(self, name: str) -> None:
+diff --git a/src/mjlab/managers/event_manager.py b/src/mjlab/managers/event_manager.py
+index 6dc7dc2c7..4ac4f986e 100644
+--- a/src/mjlab/managers/event_manager.py
++++ b/src/mjlab/managers/event_manager.py
+@@ -219,17 +219,21 @@ class EventManager(ManagerBase):
+         term_cfg.func.reset(env_ids=env_ids)
+     if env_ids is None:
+       num_envs = self._env.num_envs
++      ids: torch.Tensor | slice = slice(None)
+     else:
+       num_envs = len(env_ids)
++      ids = env_ids
++    # Iterate the full interval term list: _interval_term_time_left is parallel
++    # to _mode_term_cfgs["interval"], not the class-only subset.
+     if "interval" in self._mode_term_cfgs:
+-      for index, term_cfg in enumerate(self._mode_class_term_cfgs["interval"]):
++      for index, term_cfg in enumerate(self._mode_term_cfgs["interval"]):
+         if not term_cfg.is_global_time:
+           assert term_cfg.interval_range_s is not None
+           lower, upper = term_cfg.interval_range_s
+           sampled_interval = (
+             torch.rand(num_envs, device=self.device) * (upper - lower) + lower
+           )
+-          self._interval_term_time_left[index][env_ids] = sampled_interval
++          self._interval_term_time_left[index][ids] = sampled_interval
+     return {}
+ 
+   def apply(
+diff --git a/src/mjlab/managers/observation_manager.py b/src/mjlab/managers/observation_manager.py
+index f4682f51b..d46d07125 100644
+--- a/src/mjlab/managers/observation_manager.py
++++ b/src/mjlab/managers/observation_manager.py
+@@ -302,8 +302,21 @@ class ObservationManager(ManagerBase):
+     return torch.nan_to_num(tensor, nan=0.0, posinf=0.0, neginf=0.0)
+ 
+   def compute(
+-    self, update_history: bool = False
++    self,
++    update_history: bool = False,
++    env_ids: torch.Tensor | None = None,
+   ) -> dict[str, torch.Tensor | dict[str, torch.Tensor]]:
++    """Compute observations for all groups.
++
++    With env_ids=None (the per-step path), history and delay buffers advance
++    for all envs. With env_ids (the reset path), only the reset envs' buffers
++    receive their post-reset frame (a backfill); other envs' buffers, delay
++    schedules, and lag draws are untouched, so a partial reset does not
++    advance their observation timelines.
++    """
++    assert env_ids is None or update_history, (
++      "env_ids is only meaningful with update_history=True (the reset path)."
++    )
+     # Return cached observations if not updating and cache exists.
+     # This prevents double-pushing to delay buffers when compute() is called
+     # multiple times per control step (e.g., in get_observations() after step()).
+@@ -312,12 +325,15 @@ class ObservationManager(ManagerBase):
+ 
+     obs_buffer: dict[str, torch.Tensor | dict[str, torch.Tensor]] = dict()
+     for group_name in self._group_obs_term_names:
+-      obs_buffer[group_name] = self.compute_group(group_name, update_history)
++      obs_buffer[group_name] = self.compute_group(group_name, update_history, env_ids)
+     self._obs_buffer = obs_buffer
+     return obs_buffer
+ 
+   def compute_group(
+-    self, group_name: str, update_history: bool = False
++    self,
++    group_name: str,
++    update_history: bool = False,
++    env_ids: torch.Tensor | None = None,
+   ) -> torch.Tensor | dict[str, torch.Tensor]:
+     group_cfg = self.cfg[group_name]
+     group_term_names = self._group_obs_term_names[group_name]
+@@ -346,12 +362,19 @@ class ObservationManager(ManagerBase):
+ 
+       if term_cfg.delay_max_lag > 0:
+         delay_buffer = self._group_obs_term_delay_buffer[group_name][term_name]
+-        delay_buffer.append(obs)
+-        obs = delay_buffer.compute()
++        if env_ids is None or not delay_buffer.is_initialized:
++          delay_buffer.append(obs)
++          obs = delay_buffer.compute()
++        else:
++          delay_buffer.backfill(obs, env_ids)
++          obs = delay_buffer.peek()
+       if term_cfg.history_length > 0:
+         circular_buffer = self._group_obs_term_history_buffer[group_name][term_name]
+-        if update_history or not circular_buffer.is_initialized:
+-          circular_buffer.append(obs)
++        if env_ids is None or not circular_buffer.is_initialized:
++          if update_history or not circular_buffer.is_initialized:
++            circular_buffer.append(obs)
++        else:
++          circular_buffer.backfill(obs, env_ids)
+ 
+         if term_cfg.flatten_history_dim:
+           group_obs[term_name] = circular_buffer.buffer.reshape(self._env.num_envs, -1)
+diff --git a/src/mjlab/sensor/sensor_context.py b/src/mjlab/sensor/sensor_context.py
+index a4bcb82fa..10a70ed6f 100644
+--- a/src/mjlab/sensor/sensor_context.py
++++ b/src/mjlab/sensor/sensor_context.py
+@@ -119,6 +119,11 @@ class SensorContext:
+     """Post-graph: compute raycast hit positions."""
+     for sensor in self.raycast_sensors:
+       sensor.postprocess_rays()
++    # Fresh render results: drop camera data cached by a pre-sense read so
++    # observations serve this step's frames (mirrors the raycast
++    # invalidation in postprocess_rays).
++    for sensor in self.camera_sensors:
++      sensor._invalidate_cache()
+ 
+   def get_rgb(self, cam_idx: int) -> torch.Tensor:
+     """Get unpacked RGB data for a camera.
+diff --git a/src/mjlab/tasks/manipulation/mdp/commands.py b/src/mjlab/tasks/manipulation/mdp/commands.py
+index 38efb34cb..9024b8fcb 100644
+--- a/src/mjlab/tasks/manipulation/mdp/commands.py
++++ b/src/mjlab/tasks/manipulation/mdp/commands.py
+@@ -97,7 +97,7 @@ class LiftingCommand(CommandTerm):
+       self.object.write_root_link_pose_to_sim(pose, env_ids=env_ids)
+       self.object.write_root_link_velocity_to_sim(velocity, env_ids=env_ids)
+ 
+-  def _update_command(self) -> None:
++  def _update_command(self, env_ids: torch.Tensor | None = None) -> None:
+     pass
+ 
+   def _debug_vis_impl(self, visualizer: DebugVisualizer) -> None:
+@@ -219,7 +219,7 @@ class MultiCubeLiftingCommand(CommandTerm):
+       cube.write_root_link_pose_to_sim(pose, env_ids=env_ids)
+       cube.write_root_link_velocity_to_sim(velocity, env_ids=env_ids)
+ 
+-  def _update_command(self) -> None:
++  def _update_command(self, env_ids: torch.Tensor | None = None) -> None:
+     pass
+ 
+   def _debug_vis_impl(self, visualizer: DebugVisualizer) -> None:
+diff --git a/src/mjlab/tasks/tracking/mdp/commands.py b/src/mjlab/tasks/tracking/mdp/commands.py
+index 9931b58a7..c8efbcd08 100644
+--- a/src/mjlab/tasks/tracking/mdp/commands.py
++++ b/src/mjlab/tasks/tracking/mdp/commands.py
+@@ -121,6 +121,7 @@ class MotionCommand(CommandTerm):
+ 
+     self._ghost_model = None
+     self._ghost_color = np.array(cfg.viz.ghost_color, dtype=np.float32)
++    self._pending_forward = False
+ 
+   @property
+   def command(self) -> torch.Tensor:
+@@ -373,6 +374,7 @@ class MotionCommand(CommandTerm):
+       joint_pos,
+       joint_vel,
+     )
++    self._pending_forward = True
+ 
+   def update_relative_body_poses(self) -> None:
+     """Recompute ``body_pos_relative_w`` and ``body_quat_relative_w``.
+@@ -404,15 +406,21 @@ class MotionCommand(CommandTerm):
+       delta_ori_w, self.body_pos_w - anchor_pos_w_repeat
+     )
+ 
+-  def _update_command(self):
+-    self.time_steps += 1
+-    env_ids = torch.where(self.time_steps >= self.motion.time_step_total)[0]
+-    if env_ids.numel() > 0:
+-      self._resample_command(env_ids)
++  def _update_command(self, env_ids: torch.Tensor | None = None):
++    # backport of mjlab #1139: a partial reset advances only the reset envs' time steps
++    if env_ids is None:
++      self.time_steps += 1
++    else:
++      self.time_steps[env_ids] += 1
++    wrap_ids = torch.where(self.time_steps >= self.motion.time_step_total)[0]
++    if wrap_ids.numel() > 0:
++      self._resample_command(wrap_ids)
+ 
+     self.update_relative_body_poses()
+ 
+-    if self.cfg.sampling_mode == "adaptive":
++    # Fold failure counts into the EMA only on the per-step update so
++    # manual resets do not decay it faster.
++    if env_ids is None and self.cfg.sampling_mode == "adaptive":
+       self.bin_failed_count = (
+         self.cfg.adaptive_alpha * self._current_bin_failed
+         + (1 - self.cfg.adaptive_alpha) * self.bin_failed_count
+diff --git a/src/mjlab/tasks/velocity/mdp/velocity_command.py b/src/mjlab/tasks/velocity/mdp/velocity_command.py
+index 20c7f18e6..15d6d5e57 100644
+--- a/src/mjlab/tasks/velocity/mdp/velocity_command.py
++++ b/src/mjlab/tasks/velocity/mdp/velocity_command.py
+@@ -113,12 +113,14 @@ class UniformVelocityCommand(CommandTerm):
+       )
+       self.robot.write_root_state_to_sim(root_state, init_vel_env_ids)
+ 
+-  def _update_command(self) -> None:
++  def _update_command(self, env_ids: torch.Tensor | None = None) -> None:
++    # Pure function of the current state; refreshing all envs is safe.
++    del env_ids
+     if self.cfg.heading_command:
+       self.heading_error = wrap_to_pi(self.heading_target - self.robot.data.heading_w)
+-      env_ids = self.is_heading_env.nonzero(as_tuple=False).flatten()
+-      self.vel_command_b[env_ids, 2] = torch.clip(
+-        self.cfg.heading_control_stiffness * self.heading_error[env_ids],
++      heading_ids = self.is_heading_env.nonzero(as_tuple=False).flatten()
++      self.vel_command_b[heading_ids, 2] = torch.clip(
++        self.cfg.heading_control_stiffness * self.heading_error[heading_ids],
+         min=self.cfg.ranges.ang_vel_z[0],
+         max=self.cfg.ranges.ang_vel_z[1],
+       )
+@@ -197,8 +199,10 @@ class UniformVelocityCommand(CommandTerm):
+     self._joystick_sliders = sliders
+     self._joystick_get_env_idx = get_env_idx
+ 
+-  def compute(self, dt: float) -> None:
+-    super().compute(dt)
++  def compute(
++    self, dt: float | torch.Tensor, env_ids: torch.Tensor | None = None
++  ) -> None:
++    super().compute(dt, env_ids)
+     if self._joystick_enabled is not None and self._joystick_enabled.value:
+       assert self._joystick_get_env_idx is not None
+       idx = self._joystick_get_env_idx()
+diff --git a/src/mjlab/utils/buffers/circular_buffer.py b/src/mjlab/utils/buffers/circular_buffer.py
+index 103194403..384c6fa93 100644
+--- a/src/mjlab/utils/buffers/circular_buffer.py
++++ b/src/mjlab/utils/buffers/circular_buffer.py
+@@ -187,6 +187,27 @@ class CircularBuffer:
+     if self._buffer is not None:
+       self._buffer[:, ids] = 0.0
+ 
++  def backfill(self, data: torch.Tensor, batch_ids: torch.Tensor) -> None:
++    """Fill the given rows' entire history with one frame, without advancing time.
++
++    Unlike append, the global pointer does not move and other rows are
++    untouched. Used after a partial reset: the reset rows get their first
++    post-reset frame in every slot (the same backfill their next append would
++    apply) while the remaining rows keep their history intact.
++
++    Args:
++      data: Tensor of shape (batch_size, ...); only rows at batch_ids are read.
++      batch_ids: Batch indices to backfill.
++    """
++    if data.shape[0] != self._batch_size:
++      raise ValueError(f"Expected batch size {self._batch_size}, got {data.shape[0]}")
++    if self._buffer is None:
++      raise RuntimeError("Buffer not initialized. Call append() first.")
++
++    data = data.to(self._device)
++    self._buffer[:, batch_ids] = data[batch_ids].unsqueeze(0)
++    self._num_pushes[batch_ids] = 1
++
+   def append(self, data: torch.Tensor) -> None:
+     """Append a new frame for all batch elements.
+ 
+@@ -233,8 +254,12 @@ class CircularBuffer:
+     if key.numel() != self._batch_size:
+       raise ValueError(f"Expected {self._batch_size} lags, got {key.numel()}")
+ 
++    # Clamp to the oldest retained frame: without the max_len bound, a lag
++    # beyond the buffer length would wrap around to a newer frame once
++    # num_pushes exceeds max_len.
+     pushes = self._num_pushes.clamp_min(1)
+-    valid = torch.minimum(key, pushes - 1).clamp_min(0)
++    max_lag = torch.minimum(pushes, self._max_len_tensor) - 1
++    valid = torch.minimum(key, max_lag).clamp_min(0)
+ 
+     if torch.all(valid == 0):
+       return self._buffer[self._pointer]
+diff --git a/src/mjlab/utils/buffers/delay_buffer.py b/src/mjlab/utils/buffers/delay_buffer.py
+index 642be6f8b..6c4b8243a 100644
+--- a/src/mjlab/utils/buffers/delay_buffer.py
++++ b/src/mjlab/utils/buffers/delay_buffer.py
+@@ -226,9 +226,24 @@ class DelayBuffer:
+     """
+     self._buffer.append(data)
+ 
++  def backfill(self, data: torch.Tensor, batch_ids: torch.Tensor) -> None:
++    """Backfill the given rows with one frame, without advancing time.
++
++    Used after a partial reset: the reset rows (whose lags and step counters
++    were just zeroed by reset) get their first post-reset frame while the
++    remaining rows keep their history, lags, and update schedule intact.
++
++    Args:
++      data: Tensor of shape (batch_size, ...); only rows at batch_ids are read.
++      batch_ids: Batch indices to backfill.
++    """
++    self._buffer.backfill(data, batch_ids)
++
+   def compute(self) -> torch.Tensor:
+     """Compute delayed observation for current step.
+ 
++    Advances the lag update schedule, then returns the delayed observation.
++
+     Returns:
+       Delayed observation with shape (batch_size, ...).
+     """
+@@ -236,6 +251,19 @@ class DelayBuffer:
+       raise RuntimeError("Buffer not initialized. Call append() first.")
+ 
+     self._update_lags()
++    return self.peek()
++
++  def peek(self) -> torch.Tensor:
++    """Return the delayed observation using current lags, without advancing.
++
++    Unlike compute, this neither steps the update schedule nor resamples lags,
++    so it is safe to call outside the once-per-step cadence.
++
++    Returns:
++      Delayed observation with shape (batch_size, ...).
++    """
++    if not self.is_initialized:
++      raise RuntimeError("Buffer not initialized. Call append() first.")
+ 
+     # Clamp lags to valid range [0, buffer_length - 1].
+     # Buffer may not be full yet (e.g., only 2 frames but sampled lag=3).
