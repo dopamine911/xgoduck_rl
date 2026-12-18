@@ -30,9 +30,11 @@ CARD=${CARD:-1}; IMAGE=${IMAGE:-xgoduck-rocm10:0.2}; ENVS=${ENVS:-4096}; NJMAX=$
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 KCACHE=~/.cache/xgoduck/kc-${IMAGE//[:\/]/-}-w64   # own cache: Warp's cache key ignores the 64-lane option
 mkdir -p "$KCACHE" "$REPO/logs/console"
-CONSOLE="$REPO/logs/console/$(date +%Y-%m-%d_%H%M%S)-$TASK.log"
+# CONTAINER_NAME / CONSOLE: set by exp.sh so phase-end.sh follows exactly this run; defaults as before.
+CONSOLE=${CONSOLE:-"$REPO/logs/console/$(date +%Y-%m-%d_%H%M%S)-$TASK.log"}
+NAME=${CONTAINER_NAME:-"xgoduck-train-$(date +%H%M%S)"}
 echo "training $TASK on HIP device $CARD (1 = zaphod card 2, x16 slot) with $IMAGE, $ENVS envs; console: $CONSOLE"
-docker run --rm --name "xgoduck-train-$(date +%H%M%S)" --device /dev/kfd --device /dev/dri \
+docker run --rm --name "$NAME" --device /dev/kfd --device /dev/dri \
   --group-add "$(getent group video | cut -d: -f3)" --group-add "$(getent group render | cut -d: -f3)" \
   -e HIP_VISIBLE_DEVICES="$CARD" -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 ${XGODUCK_ROUGH_TERRAIN:+-e XGODUCK_ROUGH_TERRAIN=$XGODUCK_ROUGH_TERRAIN} ${XGODUCK_ROUGH_PROPORTIONS:+-e XGODUCK_ROUGH_PROPORTIONS=$XGODUCK_ROUGH_PROPORTIONS} ${XGODUCK_SLOPE_TERRAIN:+-e XGODUCK_SLOPE_TERRAIN=$XGODUCK_SLOPE_TERRAIN} ${MICRODUCK_WARM_START:+-e MICRODUCK_WARM_START=$MICRODUCK_WARM_START} ${XGODUCK_FOOT_TARGET:+-e XGODUCK_FOOT_TARGET=$XGODUCK_FOOT_TARGET} ${XGODUCK_CRITIC_SCAN:+-e XGODUCK_CRITIC_SCAN=$XGODUCK_CRITIC_SCAN} ${XGODUCK_LOAD_ACTOR_ONLY:+-e XGODUCK_LOAD_ACTOR_ONLY=$XGODUCK_LOAD_ACTOR_ONLY} \
   -v "$REPO:/work" -v "$KCACHE:/root/.cache/warp" "$IMAGE" \

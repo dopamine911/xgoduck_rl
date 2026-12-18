@@ -11,8 +11,15 @@
 set -u
 LABEL=$1; shift
 mkdir -p ~/.cache/xgoduck; S=~/.cache/xgoduck/exp-$LABEL.stamp; touch $S
-echo "$LABEL: $(date '+%F %H:%M') start; settings: $*"
-( cd "$(dirname "$0")/../.." && env "$@" NJMAX=512 setsid nohup docker/rocm/train.sh Mjlab-Velocity-Rough-XgoDuck --agent.resume True \
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+# This run's own identity, so phase-end.sh never follows another run's container, log or folder.
+export CONTAINER_NAME="xgoduck-train-${LABEL//[^A-Za-z0-9_.-]/-}-$(date +%m%d%H%M%S)"
+export CONSOLE="$REPO/logs/console/$(date +%Y-%m-%d_%H%M%S)-exp-$LABEL.log"
+export EXP_SETTINGS="$*"
+export EXP_RESUME="logs/rsl_rl/xgoduck_velocity/${LOAD_RUN:-2026-12-16_15-54-57_xgoduck}/${LOAD_CKPT:-model_5000.pt}"
+export EXP_ITERS=${ITERS:-1500} EXP_EXTRA_TRAIN_ARGS="${EXTRA_TRAIN_ARGS:-}"
+echo "$LABEL: $(date '+%F %H:%M') start; settings: $*; container $CONTAINER_NAME"
+( cd "$REPO" && env "$@" NJMAX=512 setsid nohup docker/rocm/train.sh Mjlab-Velocity-Rough-XgoDuck --agent.resume True \
     --agent.load-run ${LOAD_RUN:-2026-12-16_15-54-57_xgoduck} --agent.load-checkpoint ${LOAD_CKPT:-model_5000.pt} --agent.max-iterations ${ITERS:-1500} ${EXTRA_TRAIN_ARGS:-} \
     > ~/.cache/xgoduck/exp-$LABEL.launch 2>&1 < /dev/null & )
 env "$@" EVAL_ENVS=${EVAL_ENVS:-1024} "$(dirname "$0")/phase-end.sh" $S $LABEL  # settings reach the eval too (slope terrain)

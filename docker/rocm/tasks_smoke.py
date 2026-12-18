@@ -1,4 +1,4 @@
-"""Build every XgoDuck task's training env and step it with random actions (catches API breaks, e.g. after a
+"""Exit status 1 on any failure. Build every XgoDuck task's training env and step it with random actions (catches API breaks, e.g. after a
 mjlab patch). python docker/rocm/tasks_smoke.py [envs=64] [steps=100]"""
 import os
 import sys
@@ -14,7 +14,11 @@ envs = int(sys.argv[1]) if len(sys.argv) > 1 else 64
 steps = int(sys.argv[2]) if len(sys.argv) > 2 else 100
 bad = 0
 pattern = os.environ.get("SMOKE_TASKS", "XgoDuck")  # substring filter; e.g. SMOKE_TASKS=VelStand
-for task in sorted(t for t in list_tasks() if pattern in t):
+tasks = sorted(t for t in list_tasks() if pattern in t)
+if not tasks:
+    print(f"FAIL no task matches {pattern!r}", flush=True)
+    sys.exit(1)
+for task in tasks:
     try:
         cfg = load_env_cfg(task)
         cfg.scene.num_envs = envs
@@ -27,7 +31,11 @@ for task in sorted(t for t in list_tasks() if pattern in t):
             *_, terminated, truncated, _ = env.step(torch.empty(envs, n, device="cuda:0").uniform_(-1, 1))
             resets += int((terminated | truncated).sum())
         obs_ok = all(bool(torch.isfinite(v).all()) for v in env.obs_buf.values() if isinstance(v, torch.Tensor))
-        print(f"OK   {task}: {steps} steps, {resets} resets, obs finite {obs_ok}", flush=True)
+        if obs_ok:
+            print(f"OK   {task}: {steps} steps, {resets} resets, obs finite True", flush=True)
+        else:
+            bad += 1
+            print(f"FAIL {task}: {steps} steps, {resets} resets, non-finite observations", flush=True)
         env.close()
         del env
         torch.cuda.empty_cache()
@@ -35,4 +43,5 @@ for task in sorted(t for t in list_tasks() if pattern in t):
         bad += 1
         print(f"FAIL {task}: {type(e).__name__}: {str(e)[:200]}", flush=True)
         traceback.print_exc(limit=3)
-print("ALL OK" if not bad else f"{bad} FAILED")
+print(f"ALL OK ({len(tasks)} tasks)" if not bad else f"{bad} of {len(tasks)} FAILED")
+sys.exit(1 if bad else 0)  # exit status for scripts: nonzero on any failure (exception or non-finite observations)
