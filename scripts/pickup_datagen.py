@@ -65,9 +65,14 @@ class OnnxMLP(torch.nn.Module):
         return x
 
 
-def build_env(num_envs, device, seed, keep_held_tilted=False):
-    cfg = make_microduck_velstand_env_cfg(play=False, rough=True)
-    cfg = make_backlash_variant(cfg, MICRODUCK_ALLCOLLISIONS_BACKLASH_ROBOT_CFG)
+def build_env(num_envs, device, seed, keep_held_tilted=False, robot="microduck"):
+    if robot == "xgoduck":
+        # xgoduck port: XgoDuck VelStand on rough terrain (XgoDuck's models already carry backlash joints).
+        from mjlab_microduck.tasks import _xgoduck_velstand_cfg
+        cfg = _xgoduck_velstand_cfg(play=False, rough=True)
+    else:
+        cfg = make_microduck_velstand_env_cfg(play=False, rough=True)
+        cfg = make_backlash_variant(cfg, MICRODUCK_ALLCOLLISIONS_BACKLASH_ROBOT_CFG)
     cfg.scene.num_envs = num_envs
     cfg.seed = seed
     # the terrain-level curriculum would move robots between levels on reset by
@@ -129,7 +134,9 @@ def main():
     ap.add_argument("--num-envs", type=int, default=1024)
     ap.add_argument("--seconds", type=float, default=60.0)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--policy", default=PROD_POLICY)
+    ap.add_argument("--policy", default=None, help=f"actor ONNX the robots run (microduck default {PROD_POLICY}; "
+                    "xgoduck: required, an XgoDuck VelStand export once one is trained)")
+    ap.add_argument("--robot", choices=("microduck", "xgoduck"), default="microduck")
     ap.add_argument("--detector", default=None, help="closed-loop: model.pt from pickup_train.py")
     ap.add_argument("--pickup-rate", type=float, default=0.08)
     ap.add_argument("--sm", default="", help="state-machine overrides, e.g. p_resume=0.35,n_resume=4")
@@ -140,7 +147,11 @@ def main():
     torch.manual_seed(args.seed); np.random.seed(args.seed)
 
     dev = args.device
-    env = build_env(args.num_envs, dev, args.seed, keep_held_tilted=args.force_pickup_at is not None)
+    if args.policy is None:
+        if args.robot == "xgoduck":
+            ap.error("--robot xgoduck needs --policy (no XgoDuck VelStand policy is the default yet)")
+        args.policy = PROD_POLICY
+    env = build_env(args.num_envs, dev, args.seed, keep_held_tilted=args.force_pickup_at is not None, robot=args.robot)
     N, dt = env.num_envs, env.step_dt
     robot = env.scene["robot"]
     sids = m._servo_joint_ids(env, robot)

@@ -66,6 +66,8 @@ def main():
     ap.add_argument("--num-envs", type=int, default=512)
     ap.add_argument("--seconds", type=float, default=12.0)
     ap.add_argument("--only", default=None, help="substring of a scenario name")
+    ap.add_argument("--robot", choices=("microduck", "xgoduck"), default="microduck")
+    ap.add_argument("--policy", default=None, help="actor ONNX (required with --robot xgoduck)")
     args = ap.parse_args()
     rows = []
     for name, hand in SCENARIOS.items():
@@ -75,6 +77,7 @@ def main():
         out = f"data/pickup/battery_{args.tag}_{slug}.npz"
         if not os.path.exists(out):
             subprocess.run([sys.executable, "scripts/pickup_datagen.py", "--detector", args.detector, "--out", out,
+                            "--robot", args.robot, *(["--policy", args.policy] if args.policy else []),
                             "--num-envs", str(args.num_envs), "--seconds", str(args.seconds), "--seed", "200",
                             "--force-pickup-at", "2.0", "--hand", f"{COMMON};{hand}"],
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
