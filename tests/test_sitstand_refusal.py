@@ -54,12 +54,15 @@ def test_tall_upright_pays_only_while_stand_is_commanded():
 
 def test_standing_legs_score_little_against_the_sit_target(monkeypatch):
     env = _fake([1.0, 1.0])
-    home = torch.zeros(2, 15)
-    from mjlab_microduck import layout
+    home = torch.zeros(2, 14)
+    # xgoduck: pre-mouth 14-servo order (upstream's JOINT_NAMES adds the 2026-12 mouth at index 9)
+    JOINT_NAMES = ("left_hip_yaw", "left_hip_roll", "left_hip_pitch", "left_knee", "left_ankle",
+               "neck_pitch", "head_pitch", "head_yaw", "head_roll",
+               "right_hip_yaw", "right_hip_roll", "right_hip_pitch", "right_knee", "right_ankle")
 
     for name, v in (("left_hip_roll", -0.0873), ("left_hip_pitch", -0.4579), ("left_ankle", 0.4530),
                     ("right_hip_roll", 0.0873), ("right_hip_pitch", 0.4579), ("right_ankle", -0.4530)):
-        home[:, layout.JOINT_NAMES.index(name)] = v
+        home[:, JOINT_NAMES.index(name)] = v
     pos = home.clone()  # env 0: standing at HOME; env 1: exactly at the SIT target
     for i, v in SITTING_TARGET_OVERRIDES.items():
         pos[1, i] = v

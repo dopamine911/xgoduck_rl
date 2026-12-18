@@ -187,11 +187,14 @@ def test_head_yaw_reaches_its_full_range_and_leaves_the_limit_penalty():
     import pytest
     import re
     from mjlab.tasks.registry import load_env_cfg
-    from mjlab_microduck import layout
+    # xgoduck: pre-mouth 14-servo order (upstream's JOINT_NAMES adds the 2026-12 mouth at index 9)
+    JOINT_NAMES = ("left_hip_yaw", "left_hip_roll", "left_hip_pitch", "left_knee", "left_ankle",
+               "neck_pitch", "head_pitch", "head_yaw", "head_roll",
+               "right_hip_yaw", "right_hip_roll", "right_hip_pitch", "right_knee", "right_ankle")
     cfg = load_env_cfg("Mjlab-SitStand-Flat-MicroDuck")
     stages = cfg.curriculum["head_pose_range"].params["range_stages"]
     assert stages[-1]["ranges"][2] == pytest.approx((-2.96, 2.96))
     assert stages[-1]["step"] > 2250 * 24   # widened after the deployed policy's resume point
     pat = cfg.rewards["dof_pos_limits"].params["asset_cfg"].joint_names[0]
     assert not re.match(pat, "head_yaw") and not re.match(pat, "passive_head_yaw_backlash")
-    assert all(re.match(pat, n) for n in layout.JOINT_NAMES if n != "head_yaw")
+    assert all(re.match(pat, n) for n in JOINT_NAMES if n != "head_yaw")
