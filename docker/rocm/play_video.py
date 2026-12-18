@@ -7,6 +7,7 @@ simulator settings of train.sh (dense Jacobian, njmax 512, sequential line searc
 Writes <checkpoint dir>/videos/play/*.mp4 (one video of all envs side by side, as mjlab records it).
 """
 
+import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -26,6 +27,10 @@ num_envs = int(sys.argv[4]) if len(sys.argv) > 4 else 4
 env_cfg = load_env_cfg(task, play=True)
 agent_cfg = load_rl_cfg(task)
 env_cfg.scene.num_envs = num_envs
+# PLAY_PRONE=1.0: VelStand robots start lying (face-down / side / face-up), to show the get-up.
+if os.environ.get("PLAY_PRONE") and "random_prone_init" in env_cfg.events:
+    env_cfg.curriculum.pop("prone_init_prob", None)
+    env_cfg.events["random_prone_init"].params.update(prone_prob=float(os.environ["PLAY_PRONE"]), face_down_prob=0.5)
 env_cfg.sim.mujoco.jacobian = "dense"
 env_cfg.sim.njmax = 512
 env_cfg.sim.ls_parallel = False
