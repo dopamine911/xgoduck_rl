@@ -418,7 +418,8 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
             cfg.scene.terrain.terrain_generator.curriculum = True
             cfg.curriculum["terrain_levels"] = _CurriculumTermCfg(
                 func=terrain_levels_robot,
-                params={"command_name": "twist", "promote_error": 0.15,
+                # XGODUCK_PROMOTE_ERROR: tracking-error bar for moving up a level (default 0.15)
+                params={"command_name": "twist", "promote_error": float(os.environ.get("XGODUCK_PROMOTE_ERROR", "0.15")),
                         "shuffle_types": _rough_mode == "curriculum-mixed"},
             )
         # XGODUCK_ROUGH_TERRAIN=random-hard: random terrain as the default, with tile difficulty drawn from 0.4-1.0
