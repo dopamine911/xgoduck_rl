@@ -426,6 +426,11 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
         # instead of 0-1 (more hard tiles; the flat tiles stay as easy ground). A comparison for the curricula.
         if _rough_mode == "random-hard" and not kwargs.get("play", False):
             cfg.scene.terrain.terrain_generator.difficulty_range = (0.4, 1.0)
+        # XGODUCK_DIFFICULTY_RANGE="0.4,1.0": the terrain difficulty spanned by the rows (any mode). In curriculum modes
+        # robots settle around level 6 of 9; a range starting at 0.4 puts that level at difficulty ~0.76 instead of ~0.6.
+        if os.environ.get("XGODUCK_DIFFICULTY_RANGE") and not kwargs.get("play", False):
+            _lo, _hi = (float(v) for v in os.environ["XGODUCK_DIFFICULTY_RANGE"].split(","))
+            cfg.scene.terrain.terrain_generator.difficulty_range = (_lo, _hi)
         # XGODUCK_ROUGH_PROPORTIONS="flat=0.1,pyramid_stairs=0.25,random_grid=0.3,pyramid_slope=0.35": sub-terrain shares
         # (tiles in random mode, robots per column in ordered mode, type draws in curriculum-mixed). Unset: as above.
         # XGODUCK_SLOPE_TERRAIN=box: pyramid slopes from solid convex blocks instead of a heightfield (heightfield
