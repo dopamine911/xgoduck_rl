@@ -27,6 +27,13 @@ num_envs = int(sys.argv[4]) if len(sys.argv) > 4 else 4
 env_cfg = load_env_cfg(task, play=True)
 agent_cfg = load_rl_cfg(task)
 env_cfg.scene.num_envs = num_envs
+# PLAY_TERRAIN=pyramid_stairs: only that rough sub-terrain, at hard difficulty (0.7-1.0, as eval_rough's hard band).
+if os.environ.get("PLAY_TERRAIN") and env_cfg.scene.terrain is not None and env_cfg.scene.terrain.terrain_generator:
+    _g = env_cfg.scene.terrain.terrain_generator
+    _name = os.environ["PLAY_TERRAIN"]
+    _g.sub_terrains = {_name: _g.sub_terrains[_name]}
+    _g.sub_terrains[_name].proportion = 1.0
+    _g.curriculum, _g.num_rows, _g.num_cols, _g.difficulty_range = False, 3, 3, (0.7, 1.0)
 # PLAY_PRONE=1.0: VelStand robots start lying (face-down / side / face-up), to show the get-up.
 if os.environ.get("PLAY_PRONE") and "random_prone_init" in env_cfg.events:
     env_cfg.curriculum.pop("prone_init_prob", None)
