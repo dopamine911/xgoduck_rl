@@ -450,9 +450,11 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
                 _name, _value = _item.split("=")
                 _subs[_name.strip()].proportion = float(_value)
     if "push_robot" in cfg.events:
+        # XGODUCK_PUSH_SCALE=1.5: stronger random pushes (velocity range x 1.5; default 1 = ±0.3 m/s).
+        _push = 0.3 * float(os.environ.get("XGODUCK_PUSH_SCALE", "1"))
         cfg.events["push_robot"].params["velocity_range"] = {
-            "x": (-0.3, 0.3),
-            "y": (-0.3, 0.3),
+            "x": (-_push, _push),
+            "y": (-_push, _push),
         }
         cfg.events["push_robot"].interval_range_s = (2.0, 5.0)
     actor = cfg.observations["actor"].terms
