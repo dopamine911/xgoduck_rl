@@ -35,6 +35,30 @@ class MicroduckOnPolicyRunner(VelocityOnPolicyRunner):
             alg["symmetry_cfg"] = {k: v for k, v in sym.items() if k != "_env"}
 
     def load(self, path, load_cfg=None, *args, **kwargs):
+        # XGODUCK_PAD_INPUTS=1: the checkpoint has fewer inputs than the models (observations were added at the end, e.g.
+        # XGODUCK_ACTOR_SCAN): pad the first layer with zero weights (the resumed policy starts out unchanged) and the
+        # input normalizer with mean 0.14 / std 0.03 (height-scan scale: trunk height above ground); fresh optimizer.
+        if load_cfg is None and os.environ.get("XGODUCK_PAD_INPUTS", "") not in ("", "0"):
+            import tempfile
+
+            import torch
+            sd = torch.load(path, map_location="cpu", weights_only=False)
+            for part, model in (("actor_state_dict", self.alg.actor), ("critic_state_dict", self.alg.critic)):
+                cur, old = model.state_dict(), sd[part]
+                n_new, n_old = cur["mlp.0.weight"].shape[1], old["mlp.0.weight"].shape[1]
+                if n_new == n_old:
+                    continue
+                assert n_new > n_old, f"{part}: model has {n_new} inputs, checkpoint {n_old}"
+                k = n_new - n_old
+                w = old["mlp.0.weight"]
+                old["mlp.0.weight"] = torch.cat([w, torch.zeros(w.shape[0], k, dtype=w.dtype)], dim=1)
+                for key, fill in (("obs_normalizer._mean", 0.14), ("obs_normalizer._var", 0.03 ** 2), ("obs_normalizer._std", 0.03)):
+                    v = old[key]
+                    old[key] = torch.cat([v, torch.full((*v.shape[:-1], k), fill, dtype=v.dtype)], dim=-1)
+                print(f"[runner] XGODUCK_PAD_INPUTS: {part} {n_old} -> {n_new} inputs (new columns: zero weights)")
+            tmp = tempfile.NamedTemporaryFile(suffix=".pt", delete=False)
+            torch.save(sd, tmp.name)
+            path, load_cfg = tmp.name, {"actor": True, "critic": True, "iteration": True}
         # XGODUCK_LOAD_ACTOR_ONLY=1: resume the actor (and the iteration, so curricula continue) but start a fresh critic
         # and optimizer, e.g. when the critic's observations changed (XGODUCK_CRITIC_SCAN).
         if load_cfg is None and os.environ.get("XGODUCK_LOAD_ACTOR_ONLY", "") not in ("", "0"):
@@ -475,6 +499,10 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
     # XGODUCK_CRITIC_SCAN=1: the critic also gets a terrain height scan around the robot (0.6 x 0.4 m grid at 5 cm,
     # yaw-aligned, from the trunk). The actor stays blind (deployable without a sensor); a better-informed critic may
     # teach stepping down stairs. Changes the critic's input size: resume with XGODUCK_LOAD_ACTOR_ONLY=1.
+    # XGODUCK_ACTOR_SCAN=1: the same scan for the actor too (not deployable without a sensor: an upper bound for what
+    # seeing the ground is worth). Implies the critic scan. Resume with XGODUCK_PAD_INPUTS=1.
+    if os.environ.get("XGODUCK_ACTOR_SCAN", "") not in ("", "0"):
+        os.environ["XGODUCK_CRITIC_SCAN"] = "1"
     if os.environ.get("XGODUCK_CRITIC_SCAN", "") not in ("", "0"):
         from mjlab.envs.mdp.observations import height_scan as _height_scan
         from mjlab.managers import ObservationTermCfg as _ObsTermCfg
@@ -488,6 +516,9 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
         ))
         cfg.observations["critic"].terms["height_scan"] = _ObsTermCfg(
             func=_height_scan, params={"sensor_name": "base_height_scan"})
+        if os.environ.get("XGODUCK_ACTOR_SCAN", "") not in ("", "0"):
+            cfg.observations["actor"].terms["height_scan"] = _ObsTermCfg(
+                func=_height_scan, params={"sensor_name": "base_height_scan"})
     # XGODUCK_FOOT_TARGET=0.03: foot lift target (m) of foot_clearance and foot_swing_height (default 0.02). Hard
     # stairs are up to 1.5 cm per step and bumps up to 1 cm (Velocity-Rough), so 2 cm leaves 5 mm over a stair edge.
     if os.environ.get("XGODUCK_FOOT_TARGET"):

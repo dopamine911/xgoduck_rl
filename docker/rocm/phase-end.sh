@@ -87,7 +87,7 @@ until D=$(sed 's/\x1b\[[0-9;]*m//g' "$L" 2>/dev/null | grep -oE 'Logging experim
   sleep 10
 done
 D="$REPO/$D"
-RUNB="docker run --rm --device /dev/kfd --device /dev/dri --group-add 44 --group-add 991 -e HIP_VISIBLE_DEVICES=${CARD:-1} -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 ${XGODUCK_SLOPE_TERRAIN:+-e XGODUCK_SLOPE_TERRAIN=$XGODUCK_SLOPE_TERRAIN} -v $REPO:/work -v $HOME/.cache/xgoduck/kc-${IMG//[:\/]/-}-w64:/root/.cache/warp"
+RUNB="docker run --rm --device /dev/kfd --device /dev/dri --group-add 44 --group-add 991 -e HIP_VISIBLE_DEVICES=${CARD:-1} -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 ${XGODUCK_SLOPE_TERRAIN:+-e XGODUCK_SLOPE_TERRAIN=$XGODUCK_SLOPE_TERRAIN} ${XGODUCK_ACTOR_SCAN:+-e XGODUCK_ACTOR_SCAN=$XGODUCK_ACTOR_SCAN} -v $REPO:/work -v $HOME/.cache/xgoduck/kc-${IMG//[:\/]/-}-w64:/root/.cache/warp"
 RUN="$RUNB $IMG"
 dv=/sys/bus/pci/devices/${PCI:-0000:0b:00.0}; mk=${MEMKIND:-vram}
 # 3. watch it
