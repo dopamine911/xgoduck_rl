@@ -41,8 +41,8 @@ for name in names:
     g.curriculum, g.num_rows, g.num_cols, g.difficulty_range = False, 4, 4, band
     cfg.scene.num_envs = envs
     cfg.sim.mujoco.jacobian, cfg.sim.njmax, cfg.sim.ls_parallel = "dense", 512, False
-    if "push_robot" in cfg.events:
-        del cfg.events["push_robot"]  # measure the terrain, not random shoves
+    if "push_robot" in cfg.events and not os.environ.get("EVAL_PUSH"):
+        del cfg.events["push_robot"]  # measure the terrain, not random shoves (EVAL_PUSH=1 keeps training's pushes)
     env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg=cfg, device="cuda:0"), clip_actions=agent.clip_actions)
     runner = (load_runner_cls(TASK) or MjlabOnPolicyRunner)(env, asdict(agent), device="cuda:0")
     runner.load(ckpt, load_cfg={"actor": True}, strict=True, map_location="cuda:0")
