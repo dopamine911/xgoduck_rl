@@ -37,7 +37,9 @@ class MicroduckOnPolicyRunner(VelocityOnPolicyRunner):
     def load(self, path, load_cfg=None, *args, **kwargs):
         # XGODUCK_PAD_INPUTS=1: the checkpoint has fewer inputs than the models (observations were added at the end, e.g.
         # XGODUCK_ACTOR_SCAN): pad the first layer with zero weights (the resumed policy starts out unchanged) and the
-        # input normalizer with mean 0.14 / std 0.03 (height-scan scale: trunk height above ground); fresh optimizer.
+        # input normalizer with mean 0.14 / std 0.1 (height-scan scale), and the optimizer's moments for those weights
+        # with zeros, so training continues as before apart from the new inputs. (2026-12-20 test: a fresh optimizer and
+        # std 0.03 broke the policy within 3 iterations: hard slopes 1% -> 59% falls.)
         if load_cfg is None and os.environ.get("XGODUCK_PAD_INPUTS", "") not in ("", "0"):
             import tempfile
 
@@ -52,13 +54,17 @@ class MicroduckOnPolicyRunner(VelocityOnPolicyRunner):
                 k = n_new - n_old
                 w = old["mlp.0.weight"]
                 old["mlp.0.weight"] = torch.cat([w, torch.zeros(w.shape[0], k, dtype=w.dtype)], dim=1)
-                for key, fill in (("obs_normalizer._mean", 0.14), ("obs_normalizer._var", 0.03 ** 2), ("obs_normalizer._std", 0.03)):
+                for key, fill in (("obs_normalizer._mean", 0.14), ("obs_normalizer._var", 0.1 ** 2), ("obs_normalizer._std", 0.1)):
                     v = old[key]
                     old[key] = torch.cat([v, torch.full((*v.shape[:-1], k), fill, dtype=v.dtype)], dim=-1)
-                print(f"[runner] XGODUCK_PAD_INPUTS: {part} {n_old} -> {n_new} inputs (new columns: zero weights)")
+                for st in sd["optimizer_state_dict"]["state"].values():
+                    for mk in ("exp_avg", "exp_avg_sq"):
+                        if mk in st and tuple(st[mk].shape) == tuple(w.shape):
+                            st[mk] = torch.cat([st[mk], torch.zeros(st[mk].shape[0], k, dtype=st[mk].dtype)], dim=1)
+                print(f"[runner] XGODUCK_PAD_INPUTS: {part} {n_old} -> {n_new} inputs (new columns: zero weights, zero moments)")
             tmp = tempfile.NamedTemporaryFile(suffix=".pt", delete=False)
             torch.save(sd, tmp.name)
-            path, load_cfg = tmp.name, {"actor": True, "critic": True, "iteration": True}
+            path, load_cfg = tmp.name, {"actor": True, "critic": True, "optimizer": True, "iteration": True}
         # XGODUCK_LOAD_ACTOR_ONLY=1: resume the actor (and the iteration, so curricula continue) but start a fresh critic
         # and optimizer, e.g. when the critic's observations changed (XGODUCK_CRITIC_SCAN).
         if load_cfg is None and os.environ.get("XGODUCK_LOAD_ACTOR_ONLY", "") not in ("", "0"):
