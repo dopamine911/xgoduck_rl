@@ -58,9 +58,11 @@ class MicroduckOnPolicyRunner(VelocityOnPolicyRunner):
                     v = old[key]
                     old[key] = torch.cat([v, torch.full((*v.shape[:-1], k), fill, dtype=v.dtype)], dim=-1)
                 for st in sd["optimizer_state_dict"]["state"].values():
-                    for mk in ("exp_avg", "exp_avg_sq"):
-                        if mk in st and tuple(st[mk].shape) == tuple(w.shape):
-                            st[mk] = torch.cat([st[mk], torch.zeros(st[mk].shape[0], k, dtype=st[mk].dtype)], dim=1)
+                    if "exp_avg" in st and tuple(st["exp_avg"].shape) == tuple(w.shape):
+                        m, v = st["exp_avg"], st["exp_avg_sq"]
+                        st["exp_avg"] = torch.cat([m, torch.zeros(m.shape[0], k, dtype=m.dtype)], dim=1)
+                        # second moment: the row's mean (zero would make Adam's first steps ~3x lr per new weight)
+                        st["exp_avg_sq"] = torch.cat([v, v.mean(dim=1, keepdim=True).expand(-1, k)], dim=1)
                 print(f"[runner] XGODUCK_PAD_INPUTS: {part} {n_old} -> {n_new} inputs (new columns: zero weights, zero moments)")
             tmp = tempfile.NamedTemporaryFile(suffix=".pt", delete=False)
             torch.save(sd, tmp.name)
