@@ -24,7 +24,22 @@ task, ckpt = sys.argv[1], Path(sys.argv[2])
 steps = int(sys.argv[3]) if len(sys.argv) > 3 else 400
 num_envs = int(sys.argv[4]) if len(sys.argv) > 4 else 4
 
-env_cfg = load_env_cfg(task, play=True)
+# PLAY_TRAIN_CFG=1: the training variant (keeps random pushes, e.g. with XGODUCK_PUSH_SCALE / XGODUCK_PUSH_INTERVAL).
+env_cfg = load_env_cfg(task, play=not os.environ.get("PLAY_TRAIN_CFG"))
+# PLAY_TWIST="vx,vy,wz": every robot gets this twist command (m/s, m/s, rad/s) for the whole video.
+if os.environ.get("PLAY_TWIST") and "twist" in env_cfg.commands:
+    _vx, _vy, _wz = (float(v) for v in os.environ["PLAY_TWIST"].split(","))
+    _tw = env_cfg.commands["twist"]
+    _tw.ranges.lin_vel_x, _tw.ranges.lin_vel_y, _tw.ranges.ang_vel_z = (_vx, _vx), (_vy, _vy), (_wz, _wz)
+    for _attr in ("rel_standing_envs", "rel_forward_envs", "rel_turn_in_place_envs", "rel_backward_envs",
+                  "rel_heading_envs", "rel_world_envs", "independent_command_fraction"):
+        if hasattr(_tw, _attr):
+            setattr(_tw, _attr, 0.0)
+    if hasattr(_tw, "heading_command"):
+        _tw.heading_command = False
+    _tw.resampling_time_range = (1000.0, 1000.0)
+    for _k in [k for k in env_cfg.curriculum if "standing" in k or "command" in k]:
+        env_cfg.curriculum.pop(_k)
 agent_cfg = load_rl_cfg(task)
 env_cfg.scene.num_envs = num_envs
 # PLAY_TERRAIN=pyramid_stairs: only that rough sub-terrain, at hard difficulty (0.7-1.0, as eval_rough's hard band).
