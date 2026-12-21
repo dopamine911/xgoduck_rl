@@ -37,6 +37,7 @@ if os.environ.get("PLAY_TWIST") and "twist" in env_cfg.commands:
             setattr(_tw, _attr, 0.0)
     if hasattr(_tw, "heading_command"):
         _tw.heading_command = False
+        _tw.ranges.heading = None  # mjlab rejects a heading range without heading_command
     _tw.resampling_time_range = (1000.0, 1000.0)
     for _k in [k for k in env_cfg.curriculum if "standing" in k or "command" in k]:
         env_cfg.curriculum.pop(_k)
