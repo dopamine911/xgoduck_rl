@@ -488,7 +488,9 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
             "x": (-_push, _push),
             "y": (-_push, _push),
         }
-        cfg.events["push_robot"].interval_range_s = (2.0, 5.0)
+        # XGODUCK_PUSH_INTERVAL="1,3": seconds between random pushes (default 2-5 s).
+        cfg.events["push_robot"].interval_range_s = tuple(
+            float(v) for v in os.environ.get("XGODUCK_PUSH_INTERVAL", "2,5").split(","))
     actor = cfg.observations["actor"].terms
     actor["base_ang_vel"].noise.n_min = -0.06
     actor["base_ang_vel"].noise.n_max = 0.06
