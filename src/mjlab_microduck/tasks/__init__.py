@@ -500,7 +500,9 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
     actor["joint_pos"].noise.n_max = 0.01
     cfg.rewards["pose"].weight = 1.3 * 0.75
     cfg.rewards["track_linear_velocity"].weight = 3.0
-    cfg.rewards["track_angular_velocity"].weight = 3.0
+    # XGODUCK_TURN_WEIGHT: weight of the turn-rate tracking reward (default 3.0). Strong training pushes (x3) cost turn
+    # tracking (yaw-rate error 0.52 -> ~0.8 rad/s, 2026-12-21).
+    cfg.rewards["track_angular_velocity"].weight = float(os.environ.get("XGODUCK_TURN_WEIGHT", "3.0"))
     # Tighten yaw independently; keep roll/pitch angular-rate tolerance unchanged.
     cfg.rewards["track_angular_velocity"].func = microduck_mdp.track_angular_velocity_split_std
     cfg.rewards["track_angular_velocity"].params.update(std=0.48, xy_std=math.sqrt(0.5))
