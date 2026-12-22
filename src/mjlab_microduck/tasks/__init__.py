@@ -507,6 +507,12 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
     # Tighten yaw independently; keep roll/pitch angular-rate tolerance unchanged.
     cfg.rewards["track_angular_velocity"].func = microduck_mdp.track_angular_velocity_split_std
     cfg.rewards["track_angular_velocity"].params.update(std=0.48, xy_std=math.sqrt(0.5))
+    # XGODUCK_YAW_ONLY=1: the turn reward counts yaw only (roll/pitch factor off; xy_std huge). The factor
+    # exp(-|w_xy|^2 / 0.5) averages ~0.5 for a walking policy and ~0.9 for one that barely walks (eval_rough
+    # EVAL_REWARDS, 2026-12-22), so walking halves the turn reward: an incentive to stop walking. Roll/pitch
+    # rate stays penalised by body_ang_vel.
+    if os.environ.get("XGODUCK_YAW_ONLY") == "1":
+        cfg.rewards["track_angular_velocity"].params["xy_std"] = 1.0e6
     cfg.rewards["track_linear_velocity"].params["std"] = 0.22
     cfg.rewards["foot_swing_height"].weight = -0.25
     # XGODUCK_CRITIC_SCAN=1: the critic also gets a terrain height scan around the robot (0.6 x 0.4 m grid at 5 cm,
