@@ -31,6 +31,17 @@ import os
 if os.environ.get("EVAL_SEED"):
     base.seed = int(os.environ["EVAL_SEED"])
     print(f"eval seed {base.seed}")
+# EVAL_NO_TURN=1: no turn commands (yaw-rate range 0, heading control off): does a policy fall more because it
+# actually carries out the turns it is asked for?
+if os.environ.get("EVAL_NO_TURN") and "twist" in base.commands:
+    _tw = base.commands["twist"]
+    _tw.ranges.ang_vel_z = (0.0, 0.0)
+    if hasattr(_tw, "heading_command"):
+        _tw.heading_command = False
+        _tw.ranges.heading = None
+    for _k in [k for k in base.curriculum if "command" in k]:
+        base.curriculum.pop(_k)  # a command curriculum could widen the yaw range again
+    print("eval without turn commands")
 names = list(base.scene.terrain.terrain_generator.sub_terrains)
 
 for name in names:
