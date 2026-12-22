@@ -63,6 +63,11 @@ for name in names:
     fell = torch.zeros(envs, dtype=torch.bool, device="cuda:0")
     done_once = torch.zeros(envs, dtype=torch.bool, device="cuda:0")
     lin_err, yaw_err, n = 0.0, 0.0, 0
+    # achieved shares in this same rollout (as turn_diag.py: mean of actual / command, sign-aware), only where the
+    # command is clearly non-zero: forward |vx_cmd| >= 0.15 m/s, turn |w_cmd| >= 0.5 rad/s
+    fs, fn, ts, tn, xyf = 0.0, 0, 0.0, 0, 0.0
+    rman = env.unwrapped.reward_manager
+    rsum = torch.zeros(len(rman._term_names), device="cuda:0")
     obs = env.get_observations()
     with torch.inference_mode():
         for _ in range(steps):
@@ -74,11 +79,24 @@ for name in names:
             lin_err += float(((cmd[:, :2] - v).norm(dim=1) * alive).sum())
             yaw_err += float(((cmd[:, 2] - w).abs() * alive).sum())
             n += int(alive.sum())
+            mf = alive & (cmd[:, 0].abs() >= 0.15)
+            fs += float((v[mf, 0] / cmd[mf, 0]).sum()); fn += int(mf.sum())
+            mt = alive & (cmd[:, 2].abs() >= 0.5)
+            ts += float((w[mt] / cmd[mt, 2]).sum()); tn += int(mt.sum())
+            # roll/pitch-rate factor that multiplies the yaw tracking reward (track_angular_velocity_split_std)
+            wxy = robot.data.root_link_ang_vel_b[:, :2]
+            xyf += float((torch.exp(-(wxy ** 2).sum(dim=1) / 0.5) * alive).sum())
+            rsum += (rman._step_reward * alive.unsqueeze(1)).sum(dim=0)
             to = extras.get("time_outs", torch.zeros_like(dones)).bool()
             fell |= dones.bool() & ~to & alive
             done_once |= dones.bool()
     print(f"{name:<15} difficulty {band}: fell {fell.float().mean().item():6.1%} of {envs}, "
           f"linear velocity error {lin_err / max(n, 1):.3f} m/s, yaw-rate error {yaw_err / max(n, 1):.3f} rad/s", flush=True)
+    print(f"{name:<15} shares: forward {fs / max(fn, 1):.2f} (|vx_cmd|>=0.15), turn {ts / max(tn, 1):.2f} (|w_cmd|>=0.5), "
+          f"yaw-reward roll/pitch factor {xyf / max(n, 1):.2f}", flush=True)
+    if os.environ.get("EVAL_REWARDS"):  # mean weighted reward per alive robot-step, per term
+        print(f"{name:<15} rewards: " + ", ".join(f"{t} {float(rsum[i]) / max(n, 1):+.3f}"
+                                                   for i, t in enumerate(rman._term_names)), flush=True)
     env.close()
     del env, runner, policy
     torch.cuda.empty_cache()
