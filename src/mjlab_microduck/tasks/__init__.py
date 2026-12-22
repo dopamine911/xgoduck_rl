@@ -513,6 +513,11 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
     # rate stays penalised by body_ang_vel.
     if os.environ.get("XGODUCK_YAW_ONLY") == "1":
         cfg.rewards["track_angular_velocity"].params["xy_std"] = 1.0e6
+    # XGODUCK_BODY_ANGVEL_WEIGHT: weight of the roll/pitch-rate penalty body_ang_vel (default -0.05, ~-0.03/step). With
+    # YAW_ONLY the factor no longer steadies the body: E74 rocked more (factor 0.40 vs 0.50) and fell more without any
+    # turn commands (12.9 vs 10.5). A stronger separate penalty steadies the body without cutting the turn reward.
+    if os.environ.get("XGODUCK_BODY_ANGVEL_WEIGHT"):
+        cfg.rewards["body_ang_vel"].weight = float(os.environ["XGODUCK_BODY_ANGVEL_WEIGHT"])
     cfg.rewards["track_linear_velocity"].params["std"] = 0.22
     cfg.rewards["foot_swing_height"].weight = -0.25
     # XGODUCK_CRITIC_SCAN=1: the critic also gets a terrain height scan around the robot (0.6 x 0.4 m grid at 5 cm,
