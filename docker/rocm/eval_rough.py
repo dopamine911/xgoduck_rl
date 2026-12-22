@@ -35,7 +35,7 @@ if os.environ.get("EVAL_SEED"):
 # actually carries out the turns it is asked for?
 if os.environ.get("EVAL_NO_TURN") and "twist" in base.commands:
     _tw = base.commands["twist"]
-    _tw.ranges.ang_vel_z = (0.0, 0.0)
+    _tw.ranges.ang_vel_z = (-1e-3, 1e-3)  # effectively 0; mjlab's independent commands need a signed range
     if hasattr(_tw, "heading_command"):
         _tw.heading_command = False
         _tw.ranges.heading = None
