@@ -518,7 +518,10 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
     # turn commands (12.9 vs 10.5). A stronger separate penalty steadies the body without cutting the turn reward.
     if os.environ.get("XGODUCK_BODY_ANGVEL_WEIGHT"):
         cfg.rewards["body_ang_vel"].weight = float(os.environ["XGODUCK_BODY_ANGVEL_WEIGHT"])
-    cfg.rewards["track_linear_velocity"].params["std"] = 0.22
+    # XGODUCK_LIN_STD: tolerance of the speed tracking kernel exp(-err^2 / std^2) (default 0.22). At 0.22 a robot
+    # standing still still earns 81% of the reward at a 0.1 m/s command and 44% at 0.2: slow walking costs little.
+    # At 0.15: 64% and 17%. E76 (YAW_ONLY + body_ang_vel -0.5) walked only 70% of the commanded speed.
+    cfg.rewards["track_linear_velocity"].params["std"] = float(os.environ.get("XGODUCK_LIN_STD") or "0.22")
     cfg.rewards["foot_swing_height"].weight = -0.25
     # XGODUCK_CRITIC_SCAN=1: the critic also gets a terrain height scan around the robot (0.6 x 0.4 m grid at 5 cm,
     # yaw-aligned, from the trunk). The actor stays blind (deployable without a sensor); a better-informed critic may
