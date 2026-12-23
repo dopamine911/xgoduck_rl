@@ -1,0 +1,153 @@
+"""Sim-to-sim: run an exported ONNX walking policy the way the real duck's runtime runs it.
+
+  python docker/rocm/sim2sim_eval.py <policy.onnx> [envs=256] [band=hard|easy] [steps=episode]
+The ONNX file itself is evaluated (its weights are loaded into a batched torch copy; checked against onnxruntime
+on the first step). Processing of LuwuDynamics/xgoduck_runtime_arduino (python/rl_core.py, policy.py, 0.3.10)
+can be switched on piece by piece:
+  RT_FILTER=1  action smoothing: sent = a*filt + (1-a)*action, a = 0.35 legs / 0.45 head; the policy's
+               last-action input stays the raw action (runtime prev_action).
+  RT_HOME=1    runtime walking home pose (DEFAULT_DEG: knee -/+2 deg, ankle +/-20 deg) instead of the model's
+               default_joint_pos (knee -/+0.29, ankle +/-22): targets = runtime home + action, joint inputs
+               relative to the runtime home. The runtime loads the walk policy without use_model_home.
+  RT_SENSE=1   sensor smoothing at the 50 Hz policy rate: gyro EMA 0.5 and joint-speed EMA 0.4 per 10 ms
+               feedback sample (two samples per policy step). Gravity filter not modelled.
+  RT=1         all three.
+EVAL_PUSH=1 keeps training pushes, EVAL_SEED as eval_rough. DEVICE=cpu runs without a GPU (slow).
+Reports, per terrain (difficulty band), share of robots that fell and the walking / turning shares.
+"""
+
+import os
+import sys
+from copy import deepcopy
+from dataclasses import asdict
+
+import numpy as np
+import onnx
+import torch
+
+import mjlab_microduck.tasks  # noqa: F401
+from mjlab.envs import ManagerBasedRlEnv
+from mjlab.rl import RslRlVecEnvWrapper
+from mjlab.tasks.registry import load_env_cfg, load_rl_cfg
+
+TASK = "Mjlab-Velocity-Rough-XgoDuck"
+path = sys.argv[1]
+envs = int(sys.argv[2]) if len(sys.argv) > 2 else 256
+band = {"hard": (0.7, 1.0), "easy": (0.0, 0.3)}[sys.argv[3] if len(sys.argv) > 3 else "hard"]
+steps_arg = int(sys.argv[4]) if len(sys.argv) > 4 else None
+dev = os.environ.get("DEVICE", "cuda:0")
+ALL = os.environ.get("RT") == "1"
+FILT, HOME, SENSE = (ALL or os.environ.get(k) == "1" for k in ("RT_FILTER", "RT_HOME", "RT_SENSE"))
+print(f"policy {os.path.basename(path)}; runtime processing: filter={FILT} home={HOME} sense={SENSE}; "
+      f"pushes={'on' if os.environ.get('EVAL_PUSH') else 'off'}", flush=True)
+
+# --- ONNX MLP as batched torch ------------------------------------------------------------------------------
+m = onnx.load(path)
+init = {i.name: torch.tensor(onnx.numpy_helper.to_array(i).copy()) for i in m.graph.initializer}
+meta = {p.key: p.value for p in m.metadata_props}
+layers = []
+for n in m.graph.node:
+    if n.op_type == "Sub":
+        mean = init[n.input[1]]
+    elif n.op_type == "Div":
+        std = init[n.input[1]]
+    elif n.op_type == "Gemm":
+        tb = next((a.i for a in n.attribute if a.name == "transB"), 0)
+        W, b = init[n.input[1]], init[n.input[2]]
+        layers.append(("gemm", (W if tb else W.T).float().to(dev), b.float().to(dev)))
+    elif n.op_type == "Elu":
+        layers.append(("elu", None, None))
+    else:
+        raise SystemExit(f"unexpected ONNX op {n.op_type}")
+mean, std = mean.float().to(dev), std.float().to(dev)
+
+
+def mlp(x):
+    x = (x - mean) / std
+    for kind, W, b in layers:
+        x = torch.nn.functional.elu(x) if kind == "elu" else x @ W.T + b
+    return x
+
+
+home_model = torch.tensor([float(v) for v in meta["default_joint_pos"].split(",")], device=dev)
+# runtime DEFAULT_DEG in policy order (POLICY_IDS 10-14, 30-33, 20-24), rl_core.py 0.3.10
+home_rt = torch.deg2rad(torch.tensor([0.0, -5.0, -22.0, -2.0, 20.0, 20.0, 20.0, 0.0, 0.0,
+                                      0.0, 5.0, 22.0, 2.0, -20.0], device=dev))
+delta = (home_rt - home_model) if HOME else torch.zeros(14, device=dev)
+alpha = torch.tensor([0.35] * 5 + [0.45] * 4 + [0.35] * 5, device=dev)
+print("home offset used (deg):", [round(float(v), 2) for v in torch.rad2deg(delta)], flush=True)
+
+agent = load_rl_cfg(TASK)
+base = load_env_cfg(TASK)
+if os.environ.get("EVAL_SEED"):
+    base.seed = int(os.environ["EVAL_SEED"])
+names = list(base.scene.terrain.terrain_generator.sub_terrains)
+checked = False
+total = 0.0
+for name in names:
+    cfg = deepcopy(base)
+    g = cfg.scene.terrain.terrain_generator
+    g.sub_terrains = {name: g.sub_terrains[name]}
+    g.sub_terrains[name].proportion = 1.0
+    g.curriculum, g.num_rows, g.num_cols, g.difficulty_range = False, 4, 4, band
+    cfg.scene.num_envs = envs
+    cfg.sim.mujoco.jacobian, cfg.sim.njmax, cfg.sim.ls_parallel = "dense", 512, False
+    if "push_robot" in cfg.events and not os.environ.get("EVAL_PUSH"):
+        del cfg.events["push_robot"]
+    env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg=cfg, device=dev), clip_actions=agent.clip_actions)
+    robot = env.unwrapped.scene["robot"]
+    steps = steps_arg or int(env.unwrapped.max_episode_length)
+    fell = torch.zeros(envs, dtype=torch.bool, device=dev)
+    done_once = torch.zeros(envs, dtype=torch.bool, device=dev)
+    fs, fn, ts, tn = 0.0, 0, 0.0, 0
+    filt = torch.zeros(envs, 14, device=dev)
+    raw_prev = torch.zeros(envs, 14, device=dev)
+    gyro_f = None
+    vel_f = None
+    obs = env.get_observations()
+    with torch.inference_mode():
+        for t in range(steps):
+            x = (obs["actor"] if hasattr(obs, "keys") else obs).clone()
+            if x.shape[1] != 61:
+                raise SystemExit(f"actor observation has {x.shape[1]} values, expected 61")
+            # what the runtime would feed: joint angles relative to its home, smoothed sensors, raw last action
+            x[:, 6:20] -= delta
+            if SENSE:
+                gyro_f = x[:, 0:3].clone() if gyro_f is None else 0.25 * gyro_f + 0.75 * x[:, 0:3]
+                vel_f = x[:, 20:34].clone() if vel_f is None else 0.16 * vel_f + 0.84 * x[:, 20:34]
+                x[:, 0:3], x[:, 20:34] = gyro_f, vel_f
+            x[:, 34:48] = raw_prev
+            a = mlp(x)
+            if not checked:  # the torch copy must match onnxruntime on the same input
+                import onnxruntime as ort
+                sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+                ref = sess.run(None, {sess.get_inputs()[0].name: x[:1].cpu().numpy().astype(np.float32)})[0]
+                print(f"torch vs onnxruntime max diff {float(np.abs(ref - a[:1].cpu().numpy()).max()):.2e}", flush=True)
+                checked = True
+            raw_prev = a.clone()
+            filt = alpha * filt + (1 - alpha) * a if FILT else a
+            cmd = env.unwrapped.command_manager.get_command("twist")
+            obs, _, dones, extras = env.step(filt + delta)
+            d = dones.bool()
+            # a reset robot starts with empty filters, as the runtime does after reset_action_filter()
+            filt[d], raw_prev[d] = 0.0, 0.0
+            if gyro_f is not None:
+                gyro_f[d], vel_f[d] = 0.0, 0.0
+            alive = ~done_once
+            v = robot.data.root_link_lin_vel_b[:, 0]
+            w = robot.data.root_link_ang_vel_b[:, 2]
+            mf = alive & (cmd[:, 0].abs() >= 0.15)
+            fs += float((v[mf] / cmd[mf, 0]).sum()); fn += int(mf.sum())
+            mt = alive & (cmd[:, 2].abs() >= 0.5)
+            ts += float((w[mt] / cmd[mt, 2]).sum()); tn += int(mt.sum())
+            to = extras.get("time_outs", torch.zeros_like(dones)).bool()
+            fell |= d & ~to & alive
+            done_once |= d
+    f = fell.float().mean().item()
+    if name != "flat":
+        total += 100 * f
+    print(f"{name:<15} difficulty {band}: fell {f:6.1%} of {envs}, walk share {fs / max(fn, 1):.2f}, "
+          f"turn share {ts / max(tn, 1):.2f}", flush=True)
+    env.close()
+    del env
+print(f"total falls stairs+grid+slope: {total:.1f}")
