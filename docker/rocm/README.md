@@ -7,6 +7,8 @@ Status (2026-12-16): StandUp-Flat, Velocity-Flat and Velocity-Rough train on one
 target (trunk 0.138 m vs `XGODUCK_STAND_Z` 0.139 m, 512/512 robots up in 2.4 s); walking tracks velocity and turn
 commands; both export to ONNX and match their checkpoints (max action difference < 2e-6).
 
+Velocity-Rough experiments, results and the current best policy (2026-12-23): [RESULTS.md](RESULTS.md).
+
 ## Stack
 
 | | This image (`Dockerfile.rocm10`, used for training) | First port (`Dockerfile`) | uv.lock |

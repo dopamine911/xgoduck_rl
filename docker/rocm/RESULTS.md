@@ -1,0 +1,200 @@
+# XgoDuck Velocity-Rough: experiment results (AMD ROCm)
+
+Training XgoDuck to walk on rough ground (stairs, bumps, slopes) with the tools in this folder, on one AMD Radeon AI
+PRO R9700 and one Ryzen AI Max+ 395 APU. This page collects what was tried, what was measured and what worked.
+Setup and speed: [README.md](README.md).
+
+Status 2026-12-23. Simulation only: no policy from this page has run on a real XgoDuck yet.
+
+## Summary
+
+**Best setting: yaw-only turn reward + training pushes 2.5x as strong, every 1 to 3 s** (`XGODUCK_YAW_ONLY=1
+XGODUCK_PUSH_SCALE=2.5 XGODUCK_PUSH_INTERVAL=1,3`). Mean of three training seeds against the previous setup:
+
+| | Previous setup | Best setting |
+|---|---|---|
+| Falls on hard ground (stairs + bumps + slopes, %) | 9.7 | **2.7** |
+| Falls on hard ground with training pushes on | 15.5 | **3.65** |
+| Forward speed reached (share of the command) | ~81% | ~77% |
+| Turn rate reached, slow / fast turn commands | ~38% / ~38% | **~62% / ~69%** |
+
+All three seeds agree (2.3 to 3.1 falls). The policy passes every check for shortcuts below: it walks and turns on hard
+ground and while being pushed, and with no turn commands at all it falls 3.3% against 11.2% for the previous policy.
+
+Exported policy: `xgoduck_rough_yawonly_push25int13_model_6499.onnx` (seed 7 run; checked against its checkpoint with
+`verify_onnx.py`, max action difference 6e-7). It has the same inputs, outputs, joint order, home pose and network
+size as the `xgoduck_walk.onnx` shipped with LuwuDynamics' xgoduck_runtime_arduino 0.3.10, so it can replace it
+without changes (see [Deployment notes](#deployment-notes)).
+
+The main finding behind it: the default turn reward paid the robot for **not walking** (below). Fixing that one term
+let strong pushes cut falls without the robot giving up turning, which every earlier attempt did.
+
+## How results are measured
+
+- **Training**: each experiment resumes the same Velocity-Rough checkpoint (5,000 iterations on random terrain,
+  seed 42, 4,096 robots) and trains 1,500 more iterations with one change, on a curriculum of mixed terrain
+  (`XGODUCK_ROUGH_TERRAIN=curriculum-mixed`). Slopes are built from solid blocks (`XGODUCK_SLOPE_TERRAIN=box`; heightfield
+  slopes trip the feet, see README.md). `exp.sh` runs one experiment end to end and writes a manifest (settings,
+  seed, image, commit, checkpoint hashes, results).
+- **Falls** (`eval_rough.py`): 1,024 robots per terrain type for one 20 s episode on hard ground (difficulty 0.7-1.0),
+  random velocity commands, no pushes; the share that fell (episode ended before the time limit) on stairs, bumps
+  and slopes is added up. Three fixed eval seeds (`EVAL_SEED=1,2,3`), averaged. `EVAL_PUSH=1` keeps the training
+  pushes (that run's strength); listed as "with pushes".
+- **Command following**: share of the commanded forward speed (|vx| 0.15-0.45 m/s) and turn rate (|wz| 0.5-1.0 and
+  1.25-1.6 rad/s) the robot actually reaches, sign-aware (`turn_diag.py` on flat ground; `eval_rough.py` reports the
+  same shares on hard ground from the falls rollout).
+- **Noise**: two training runs of the same settings differ by up to about 2 falls, and the eval itself is not exactly
+  repeatable (the same checkpoint and eval seed gave 10.0, 10.3 and 12.0). Only means over seeds count; a setting is
+  confirmed with two or three training seeds (`--agent.seed`).
+- **Bars** a candidate must meet together: forward speed >= 75%, turning well above the previous 38-45%, and no
+  more falls than the previous setup (9.7).
+
+## Results
+
+Means over training seeds (number of seeds in brackets). Falls: hard ground, sum of three terrain types, % of robots;
+"pushed": same with training pushes on. Walk / turn: share of the command reached on flat ground.
+
+| Setting | Falls | Pushed | Walk | Turn |
+|---|---|---|---|---|
+| **Terrain mix** (default pushes, default turn reward) | | | | |
+| Baseline mix 20% stairs / 25% bumps / 50% slopes (3) | 14.3 | | | |
+| 40 / 40 / 15 (2) | 10.9 | | | |
+| **50 / 40 / 5 = previous setup** (3) | **9.7** | **15.5** | **~81%** | **~38%** |
+| 60 / 30 / 5 (1), 45 / 45 / 5 (2) | 11.5, 12.0 | | | |
+| Feet lifted to 3 cm (2) | 11.7 | | | |
+| 6,144 robots (1); from scratch (1); smaller steps (1) | 13.4, 12.4, 9.9 | | | |
+| **Stronger training pushes** (50/40 mix) | | | | |
+| 1.5x (2), 2x (2), 2.5x (1) | 9.5, 9.4, 7.9 | 14.1, 13.6, 10.6 | 82-87% | 18%, 12%, 7% |
+| 3x (3) | 7.2 | 9.7 | 81% | ~0% |
+| 3.5x, 4x, 5x (1 each) | 9.0, 9.9, 12.2 | 13.5, 14.8, 19.2 | | |
+| 3x, pushes every 1-3 s instead of 2-5 s (2) | 3.5 | 4.5 | 75% | 4-5% |
+| Normal pushes every 1-3 s (2) | 10.3 | 14.9 | 81% | ~28% |
+| **Turn reward weight** (default 3) | | | | |
+| 3x every 1-3 s + turn weight 8 (1) / 12 (2) | 2.1 / 0.7 | 3.0 / 1.2 | 69-77% / 16-57% | 16-18% / 26-53% |
+| Normal pushes + turn weight 4 (1) / 5 (3) / 8 (1) | 11.9 / 11.1 / 0.7 | 17.5 / 15.9 / 1.3 | 81% / 72% / 14% | 60% / 80% / 93% |
+| **Reward shape: yaw-only turn reward** (`XGODUCK_YAW_ONLY=1`) | | | | |
+| Yaw-only, normal pushes (3) | 10.8 | 16.1 | ~76% | ~84% |
+| + roll/pitch-rate penalty -0.5 (2) | 9.85 | 13.9 | 71% | 87% |
+| + that and speed kernel std 0.15 (2) | 11.2 | 17.1 | 75% | 82% |
+| Yaw-only + 2.5x pushes (3) | 6.7 | 9.6 | ~80% | 63 / 67% |
+| Yaw-only + 3x every 1-3 s (3) | 2.6 | 3.7 | ~73% | 43 / 62% |
+| **Yaw-only + 2.5x every 1-3 s (3)** | **2.7** | **3.65** | **~77%** | **62 / 69%** |
+| **Sensing the ground** (not deployable without a sensor) | | | | |
+| Actor sees a 0.6 x 0.4 m height map (1) | stairs 1.6, bumps 3.4, slopes 29.8 | | | |
+| Same, 30% slopes (1) | 10.7 | | | |
+| Same + 3x pushes (1) | 16.0 | 21.3 | | |
+
+Turn shares "a / b" are slow (0.5-1.0 rad/s) / fast (1.25-1.6 rad/s) commands.
+
+## What the robot learned to exploit
+
+Falls alone were the wrong target. Three times a result looked like a breakthrough and turned out to be the policy
+doing less:
+
+1. **Stronger pushes stopped turning.** 3x pushes every 1-3 s cut falls from 9.7 to 3.5, but the robots reached only
+   0-5% of the commanded turn rate (previous setup ~38%). Even 1.5x pushes cut turning to 18%.
+2. **A higher turn weight stopped walking.** Turn weight 12 brought turning back (26-53%) and falls to ~1, but the
+   robots then walked at 16-57% of the commanded speed. Turn weight 8 on the previous setup: 0.7 falls, 93% turning,
+   14% walking. Weights only moved the policy along one trade-off.
+3. **The default turn reward pays for standing still.** `track_angular_velocity` (split-std variant) multiplies the
+   yaw tracking term by a roll/pitch-rate factor `exp(-|w_xy|^2 / 0.5)`. Measured in the same rollout as the falls
+   (`eval_rough.py`, `EVAL_REWARDS=1`): the factor averages 0.50 for the previous policy (walks 80%) but 0.90 for the
+   policy that barely walks (E66), which also collects the most reward per step of all (9.0 against 8.7). Normal
+   walking sway halves the turn reward, so the reward favours turning on the spot over walking and turning.
+
+Other shape problems found the same way: almost every term is a positive bonus, so a robot that ignores its commands
+still earns most of its reward while a fall loses all future reward; and the speed kernel
+`exp(-err^2 / 0.22^2)` still pays 81% of the reward for standing still at a 0.1 m/s command and 44% at 0.2 m/s.
+
+**Fix**: `XGODUCK_YAW_ONLY=1` makes the turn reward count yaw only (roll/pitch rate stays penalised by
+`body_ang_vel`). Alone it doubles turning (38% to 84%, all three seeds) at about the same falls. With it, strong pushes
+no longer cost turning, and pushing harder and more often finally cut falls while walking and turning hold.
+
+## Checks for shortcuts
+
+For each candidate: shares measured on hard ground from the same rollout as the falls, with and without pushes
+(eval seed 1), and the falls with no turn commands at all (`EVAL_NO_TURN=1`, seeds 1-3), so a policy cannot look
+good by avoiding turns.
+
+| Policy | Walk / turn, hard ground | Same, pushed | Falls, no turn commands |
+|---|---|---|---|
+| Previous setup | 78% / 41% | 77% / 41% | 11.2 |
+| Yaw-only + 2.5x (2 seeds) | 74-79% / 63-65% | 74-77% / 64-65% | 6.9-7.2 |
+| Yaw-only + 3x every 1-3 s (1 seed) | 71% / 54% | 70% / 55% | 2.6 |
+| Yaw-only + 2.5x every 1-3 s (3 seeds) | 73-76% / 62-65% | 72-77% / 63-66% | 2.9-3.9 |
+
+## Deployment notes
+
+Compared with LuwuDynamics/xgoduck_runtime_arduino 0.3.10 (`python/rl_core.py`, `python/policy.py`):
+
+- **Interface matches**: 61 inputs (gyro 3, gravity 3, joint angles relative to home 14, joint speeds 14, last raw
+  action 14, twist command 3, head command 4, body-pose command 6 = zeros on the robot), 14 actions in radians
+  around home, action scale 1, 50 Hz. Joint order = runtime `POLICY_IDS` (10-14, 30-33, 20-24).
+- **Home pose**: the runtime loads the walk policy with its own `DEFAULT_DEG` (knee -/+2 deg, ankle +/-20 deg), not
+  the ONNX `default_joint_pos` (knee -/+0.29, ankle +/-22, also the shipped `xgoduck_walk.onnx`'s). The shipped policy
+  runs with this offset too.
+- **Smoothing not in training**: the runtime blends actions (`ACTION_ALPHA` 0.35 legs, 0.45 head), filters the gyro
+  and joint speeds (EMA) and estimates gravity with a complementary filter.
+- `sim2sim_eval.py` runs an ONNX file with these switched on one at a time (`RT_FILTER`, `RT_HOME`, `RT_SENSE`, `RT=1`
+  for all). Pending a GPU run: Warp's CPU backend does not reproduce the GPU physics (the training checkpoint falls
+  there too), so CPU results are not valid.
+
+## What the policy asks of the servos
+
+`servo_diag.py`, best policy, 512 robots, hard terrain with its training pushes (flat ground with normal pushes in
+brackets). Torque in N·m (1 N·m = 10.2 kgf·cm), speed in rad/s, 99th percentile over robot-steps.
+
+| Joints | Typical torque (p50) | Peak torque (p99) | Peak speed (p99) |
+|---|---|---|---|
+| Hip pitch, knee | 0.10-0.13 | 0.67-0.72 (0.47-0.55) | 9.4-10.3 |
+| Ankle | 0.07 | 0.52-0.55 (0.49-0.50) | 7.8-8.3 |
+| Hip roll, hip yaw | 0.04-0.06 | 0.28-0.34 (0.18-0.22) | 3.1-3.9 |
+| Neck pitch, head pitch, head yaw | 0.05-0.07 | 0.37-0.56 (0.21-0.27) | 6.7-11.3 |
+| Head roll | 0.03 | 0.19 (0.15) | 2.7 |
+
+For comparison, the Feetech HD-1910 used by XgoDuck: 12 kgf·cm (1.18 N·m) stall and 0.109 s/60° (9.6 rad/s)
+no-load at 6 V, 3.0 kgf·cm rated (supplier sheet in xgoduck_hardware docs/BOM.md). The simulated servo model
+(`1910_m6.json`) limits torque to about 1.02 N·m, which the maximum reaches on most joints during impacts. The legs
+use the servo close to its speed limit; the head joints move fast too (the policy swings the head to balance).
+
+## Reproduce
+
+```bash
+# best setting, one seed (resumes the 5,000-iteration random-terrain base run)
+EXTRA_TRAIN_ARGS="--agent.seed 7" IMAGE=xgoduck-rocm10:0.4 docker/rocm/exp.sh best-seed7 \
+  XGODUCK_ROUGH_TERRAIN=curriculum-mixed \
+  XGODUCK_ROUGH_PROPORTIONS=flat=0.05,pyramid_stairs=0.5,random_grid=0.4,pyramid_slope=0.05 \
+  XGODUCK_SLOPE_TERRAIN=box XGODUCK_YAW_ONLY=1 XGODUCK_PUSH_SCALE=2.5 XGODUCK_PUSH_INTERVAL=1,3
+# on the APU: CARD=0 PCI=<pci address> MEMKIND=gtt MEMLIMIT=<MiB> in front
+```
+
+Base run: `docker/rocm/train.sh Mjlab-Velocity-Rough-XgoDuck` with default (random) terrain, seed 42, stopped at
+5,000 iterations; `exp.sh` uses `LOAD_RUN` / `LOAD_CKPT` to point at it, or `FROM_SCRATCH=1 ITERS=<n>`.
+
+### Switches added for these experiments (all default off or default value)
+
+| Variable | Effect |
+|---|---|
+| `XGODUCK_ROUGH_TERRAIN` | `curriculum`, `curriculum-mixed` (terrain rows, mixed types) |
+| `XGODUCK_ROUGH_PROPORTIONS` | terrain-type shares, e.g. `flat=0.05,pyramid_stairs=0.5,random_grid=0.4,pyramid_slope=0.05` |
+| `XGODUCK_SLOPE_TERRAIN=box` | slopes from solid blocks instead of a heightfield |
+| `XGODUCK_PUSH_SCALE`, `XGODUCK_PUSH_INTERVAL` | push strength (x 0.3 m/s) and interval range in s (default `2,5`) |
+| `XGODUCK_YAW_ONLY=1` | turn reward counts yaw only |
+| `XGODUCK_TURN_WEIGHT`, `XGODUCK_LIN_WEIGHT` | tracking reward weights (default 3, 3) |
+| `XGODUCK_LIN_STD` | speed tracking kernel std (default 0.22) |
+| `XGODUCK_BODY_ANGVEL_WEIGHT` | roll/pitch-rate penalty weight (default -0.05) |
+| `XGODUCK_FOOT_TARGET` | foot clearance target height |
+| `XGODUCK_CRITIC_SCAN`, `XGODUCK_ACTOR_SCAN` | height scan for the critic / actor |
+| `XGODUCK_PROMOTE_ERROR`, `XGODUCK_DIFFICULTY_RANGE` | terrain curriculum promotion and difficulty range |
+
+Evaluation: `EVAL_SEED`, `EVAL_PUSH=1`, `EVAL_NO_TURN=1`, `EVAL_REWARDS=1` (`eval_rough.py`).
+
+## Open
+
+- Train the best setting from zero in one pipeline (random terrain then mixed, both with the new settings), two seeds:
+  confirms the result does not depend on a base model trained with the old reward. Running.
+- Sim-to-sim through the runtime's processing (`sim2sim_eval.py`) on a GPU, for this policy and the shipped one.
+- Robustness: control delay and motor-strength variation in training, tests against deliberately wrong physics.
+- The head's VL53L5CX 8 x 8 ToF sensor in simulation (direction on the head still to be confirmed).
+- Cheaper servos: would need position feedback (the policy reads joint angles and speeds); a weaker head-servo model
+  could be tested in simulation first.
