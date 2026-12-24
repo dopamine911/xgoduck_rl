@@ -4,7 +4,7 @@ Training XgoDuck to walk on rough ground (stairs, bumps, slopes) with the tools 
 PRO R9700 and one Ryzen AI Max+ 395 APU. This page collects what was tried, what was measured and what worked.
 Setup and speed: [README.md](README.md).
 
-Status 2026-12-24 04:45. Simulation only: no policy from this page has run on a real XgoDuck yet.
+Status 2026-12-24 11:30. Simulation only: no policy from this page has run on a real XgoDuck yet.
 
 ## Summary
 
@@ -166,8 +166,9 @@ Best policy (E88) and the two from-zero policies:
 | Battery fixed at 7.0 / 6.6 / 6.2 V (training 7.4-8.0 V, floor 7.0 V) | up to 10.4 / 8.0 / 9.1 at 6.2 V | 51-62% at 6.2 V | 51-64% |
 | Foot friction 0.15 (training 0.2-0.8) | 16.5 / 12.2 / 12.6 | 44-61% | 59-77% |
 
-Command delay: training already draws 0-30 ms every 5 ms step (`xgoduck_constants.py`), plus observation delays
-(gyro and gravity 0-20 ms, joint speeds 20 ms). A fixed total command delay (`PERTURB_LAG`):
+Command delay: walking training already draws 5-30 ms every 5 ms step (`_apply_xgoduck_walk`; other tasks 0-30 ms in
+`xgoduck_constants.py`), plus observation delays (gyro and gravity 0-20 ms, joint speeds 20 ms). A fixed total
+command delay (`PERTURB_LAG`):
 
 | Fixed command delay | 0 ms | 15 ms | 30 ms | 40 ms | 50 ms | 60 ms |
 |---|---|---|---|---|---|---|
@@ -175,8 +176,29 @@ Command delay: training already draws 0-30 ms every 5 ms step (`xgoduck_constant
 | Shipped `xgoduck_walk.onnx`, hard ground (flat) | 38.5 (0.1) | 50.6 (0.0) | 66.2 (1.0) | 103 (14) | 143 (40) | 230 (77) |
 
 On flat ground both policies have the same delay margin (fine to 30 ms, failing from 40-50 ms). On hard ground the
-best policy wants the total command delay below about 20 ms. The real duck's delay is not measured here
-(`tools/measure.py` in the runtime records control-loop timing).
+best policy wants the total command delay below about 20 ms.
+
+### Timing measured on real ducks
+
+From LuwuDynamics/xgoduck_runtime_arduino (`docs/technical_reference.md`, `docs/ai-validation.md`; read-only
+60 s captures with `tools/measure.py` on assembled robots, motors not enabled, so without walking load):
+
+| Measurement | Value |
+|---|---|
+| STM32 servo / IMU feedback rate | 99.8-100 Hz |
+| Policy (ONNX) rate on Linux | 49.8-50.1 Hz |
+| Largest sensor-snapshot age seen by the policy | 9.7-10.9 ms |
+| Largest age of the last command at the STM32 | about 10.1 ms (one capture: at most 20 ms) |
+
+The STM32 runs its 100 Hz bus loop without waiting for Linux and publishes a state snapshot each cycle; the 50 Hz
+policy thread reads the latest snapshot and skips a late cycle instead of queuing actions. Sensor age (up to about
+11 ms), the policy's run time (not published for the walk ONNX) and the wait for the next STM32 cycle (up to about
+10 ms) add up to roughly 10-30 ms from sensing to the new servo target. That lies inside the delays the policy is
+trained with, with a modest margin on hard ground (the curve above). Walking load was not part of these captures.
+
+Training with a wider command-delay range (5-45 ms, `XGODUCK_DELAY_MAX=9`, two seeds) halves the falls at 30-40 ms
+(seed 42: 11.0 and 36.8 against 26.3 and 77.5) but costs slow turning (about 40% against 59-64%) and, on one seed,
+walking (66-68% against 73-74%). Given the measured timing, the 5-30 ms default stays.
 
 ## What the policy asks of the servos
 
@@ -225,16 +247,16 @@ Base run: `docker/rocm/train.sh Mjlab-Velocity-Rough-XgoDuck` with default (rand
 | `XGODUCK_FOOT_TARGET` | foot clearance target height |
 | `XGODUCK_CRITIC_SCAN`, `XGODUCK_ACTOR_SCAN` | height scan for the critic / actor |
 | `XGODUCK_PROMOTE_ERROR`, `XGODUCK_DIFFICULTY_RANGE` | terrain curriculum promotion and difficulty range |
+| `XGODUCK_DELAY_MIN`, `XGODUCK_DELAY_MAX` | walking command-delay range in 5 ms physics steps (default 1, 6 = 5-30 ms) |
 
 Evaluation: `EVAL_SEED`, `EVAL_PUSH=1`, `EVAL_NO_TURN=1`, `EVAL_REWARDS=1` (`eval_rough.py`).
 
 ## Open
 
-- Train the best setting from zero in one pipeline (random terrain then mixed, both with the new settings), two seeds:
-  confirms the result does not depend on a base model trained with the old reward. First seed: 2.7 falls, 3.2 with
-  pushes, walking 75-76%, turning 75-80%: matches the warm-started best. Second seed running.
-- Robustness: measure the real duck's control delay; a wider training delay range (0-30 ms now) would add margin on hard
-  ground; motor-strength variation beyond the battery-voltage range.
-- The head's VL53L5CX 8 x 8 ToF sensor in simulation (direction on the head still to be confirmed).
+- Done: the best setting trained from zero in one pipeline (random terrain then mixed, both with the new settings),
+  two seeds: 2.65 falls, 3.05 with pushes, walking about 77%, turning about 74% / 78%, matching the warm-started best.
+- Robustness: timing under walking load on a real duck; motor-strength variation beyond the battery-voltage range.
+- The head's VL53L5CX ToF sensor in simulation: the runtime reads it at 8 x 8 zones and 5 Hz on the STM32
+  (`docs/tof.md`); its direction on the head is still to be confirmed.
 - Cheaper servos: would need position feedback (the policy reads joint angles and speeds); a weaker head-servo model
   could be tested in simulation first.
