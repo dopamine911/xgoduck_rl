@@ -612,9 +612,12 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
     cfg = configure_xgoduck_physics(cfg)
     # Walk command latency: 1-6 physics steps at 5 ms = 5-30 ms.
     # configure_xgoduck_physics returns a deep copy; other tasks keep their delay.
+    # XGODUCK_DELAY_MIN / XGODUCK_DELAY_MAX override the range (physics steps of 5 ms). Sim-to-sim delay curve
+    # (2026-12-24): with a fixed total command delay the Rough policy is fine to 15 ms on hard ground and 30 ms on
+    # flat ground, failing from 40 ms (the shipped walk policy fails at the same point on flat ground).
     for servo in cfg.scene.entities["robot"].articulation.actuators:
-        servo.delay_min_lag = 1
-        servo.delay_max_lag = 6
+        servo.delay_min_lag = int(os.environ.get("XGODUCK_DELAY_MIN") or 1)
+        servo.delay_max_lag = int(os.environ.get("XGODUCK_DELAY_MAX") or 6)
     return cfg
 
 
