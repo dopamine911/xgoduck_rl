@@ -4,7 +4,7 @@ Training XgoDuck to walk on rough ground (stairs, bumps, slopes) with the tools 
 PRO R9700 and one Ryzen AI Max+ 395 APU. This page collects what was tried, what was measured and what worked.
 Setup and speed: [README.md](README.md).
 
-Status 2026-12-23 22:40. Simulation only: no policy from this page has run on a real XgoDuck yet.
+Status 2026-12-24 04:45. Simulation only: no policy from this page has run on a real XgoDuck yet.
 
 ## Summary
 
@@ -155,6 +155,29 @@ Compared with LuwuDynamics/xgoduck_runtime_arduino 0.3.10 (`python/rl_core.py`, 
   stairs and bumps it falls about 18-26% each where the best policy falls about 1-2%. It follows turn commands
   better (82-90% against 64-68%).
 
+### Stress tests
+
+Same harness, runtime processing on, hard ground, eval seed 1 (totals of three terrains; flat ground separately).
+Best policy (E88) and the two from-zero policies:
+
+| Stress | Falls (E88 / from zero s42 / s7) | Walk | Turn |
+|---|---|---|---|
+| None | 4.4 / 3.2 / 2.9 | 67-77% | 64-74% |
+| Battery fixed at 7.0 / 6.6 / 6.2 V (training 7.4-8.0 V, floor 7.0 V) | up to 10.4 / 8.0 / 9.1 at 6.2 V | 51-62% at 6.2 V | 51-64% |
+| Foot friction 0.15 (training 0.2-0.8) | 16.5 / 12.2 / 12.6 | 44-61% | 59-77% |
+
+Command delay: training already draws 0-30 ms every 5 ms step (`xgoduck_constants.py`), plus observation delays
+(gyro and gravity 0-20 ms, joint speeds 20 ms). A fixed total command delay (`PERTURB_LAG`):
+
+| Fixed command delay | 0 ms | 15 ms | 30 ms | 40 ms | 50 ms | 60 ms |
+|---|---|---|---|---|---|---|
+| Best policy, hard ground (flat) | 1.3 (0.1) | 2.1 (0.0) | 26.3 (0.6) | 77.5 (10.5) | 148 (41) | 247 (81) |
+| Shipped `xgoduck_walk.onnx`, hard ground (flat) | 38.5 (0.1) | 50.6 (0.0) | 66.2 (1.0) | 103 (14) | 143 (40) | 230 (77) |
+
+On flat ground both policies have the same delay margin (fine to 30 ms, failing from 40-50 ms). On hard ground the
+best policy wants the total command delay below about 20 ms. The real duck's delay is not measured here
+(`tools/measure.py` in the runtime records control-loop timing).
+
 ## What the policy asks of the servos
 
 `servo_diag.py`, best policy, 512 robots, hard terrain with its training pushes (flat ground with normal pushes in
@@ -210,7 +233,8 @@ Evaluation: `EVAL_SEED`, `EVAL_PUSH=1`, `EVAL_NO_TURN=1`, `EVAL_REWARDS=1` (`eva
 - Train the best setting from zero in one pipeline (random terrain then mixed, both with the new settings), two seeds:
   confirms the result does not depend on a base model trained with the old reward. First seed: 2.7 falls, 3.2 with
   pushes, walking 75-76%, turning 75-80%: matches the warm-started best. Second seed running.
-- Robustness: control delay and motor-strength variation in training, tests against deliberately wrong physics.
+- Robustness: measure the real duck's control delay; a wider training delay range (0-30 ms now) would add margin on hard
+  ground; motor-strength variation beyond the battery-voltage range.
 - The head's VL53L5CX 8 x 8 ToF sensor in simulation (direction on the head still to be confirmed).
 - Cheaper servos: would need position feedback (the policy reads joint angles and speeds); a weaker head-servo model
   could be tested in simulation first.
