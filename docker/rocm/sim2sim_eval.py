@@ -13,6 +13,11 @@ can be switched on piece by piece:
                feedback sample (two samples per policy step). Gravity filter not modelled.
   RT=1         all three.
 EVAL_PUSH=1 keeps training pushes, EVAL_SEED as eval_rough. DEVICE=cpu runs without a GPU (slow).
+Stress tests (physics deliberately off from training):
+  PERTURB_VIN=<V>       fixed battery voltage (training samples 7.4-8.0 V, never below 7.0 V under load; a 2S
+                        Li-ion pack runs 8.4 -> ~6.4 V); sag under load kept, floor lowered to V - 1.
+  PERTURB_FRICTION=<mu> fixed foot friction (training 0.2-0.8).
+  PERTURB_DELAY=<n>     extra action delay of n policy steps (20 ms each), on top of the servo model's 1.5 ms.
 Reports, per terrain (difficulty band), share of robots that fell and the walking / turning shares.
 """
 
@@ -81,6 +86,16 @@ agent = load_rl_cfg(TASK)
 base = load_env_cfg(TASK)
 if os.environ.get("EVAL_SEED"):
     base.seed = int(os.environ["EVAL_SEED"])
+if os.environ.get("PERTURB_VIN"):
+    v = float(os.environ["PERTURB_VIN"])
+    for a in base.scene.entities["robot"].articulation.actuators:
+        a.vin_range, a.vin_min = (v, v), v - 1.0
+if os.environ.get("PERTURB_FRICTION"):
+    mu = float(os.environ["PERTURB_FRICTION"])
+    base.events["foot_friction"].params["ranges"] = (mu, mu)
+DELAY = int(os.environ.get("PERTURB_DELAY", "0"))
+print(f"stress: vin={os.environ.get('PERTURB_VIN', 'training')} friction={os.environ.get('PERTURB_FRICTION', 'training')} "
+      f"delay={DELAY} steps", flush=True)
 names = list(base.scene.terrain.terrain_generator.sub_terrains)
 checked = False
 total = 0.0
@@ -104,6 +119,7 @@ for name in names:
     raw_prev = torch.zeros(envs, 14, device=dev)
     gyro_f = None
     vel_f = None
+    queue = [home_model.new_zeros(envs, 14) + delta for _ in range(DELAY)]
     obs = env.get_observations()
     with torch.inference_mode():
         for t in range(steps):
@@ -127,10 +143,16 @@ for name in names:
             raw_prev = a.clone()
             filt = alpha * filt + (1 - alpha) * a if FILT else a
             cmd = env.unwrapped.command_manager.get_command("twist")
-            obs, _, dones, extras = env.step(filt + delta)
+            sent = filt + delta
+            if DELAY:
+                queue.append(sent.clone())
+                sent = queue.pop(0)
+            obs, _, dones, extras = env.step(sent)
             d = dones.bool()
             # a reset robot starts with empty filters, as the runtime does after reset_action_filter()
             filt[d], raw_prev[d] = 0.0, 0.0
+            for q_ in queue:
+                q_[d] = delta
             if gyro_f is not None:
                 gyro_f[d], vel_f[d] = 0.0, 0.0
             alive = ~done_once
