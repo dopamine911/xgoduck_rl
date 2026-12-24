@@ -18,6 +18,7 @@ Stress tests (physics deliberately off from training):
                         Li-ion pack runs 8.4 -> ~6.4 V); sag under load kept, floor lowered to V - 1.
   PERTURB_FRICTION=<mu> fixed foot friction (training 0.2-0.8).
   PERTURB_DELAY=<n>     extra action delay of n policy steps (20 ms each), on top of the servo model's 1.5 ms.
+  PERTURB_LAG=<n>       fixed command delay of n physics steps (5 ms each) at the actuator (mjlab delay buffer).
 Reports, per terrain (difficulty band), share of robots that fell and the walking / turning shares.
 """
 
@@ -93,9 +94,12 @@ if os.environ.get("PERTURB_VIN"):
 if os.environ.get("PERTURB_FRICTION"):
     mu = float(os.environ["PERTURB_FRICTION"])
     base.events["foot_friction"].params["ranges"] = (mu, mu)
+if os.environ.get("PERTURB_LAG"):  # fixed command delay in physics steps (5 ms), mjlab actuator delay
+    for a in base.scene.entities["robot"].articulation.actuators:
+        a.delay_min_lag = a.delay_max_lag = int(os.environ["PERTURB_LAG"])
 DELAY = int(os.environ.get("PERTURB_DELAY", "0"))
 print(f"stress: vin={os.environ.get('PERTURB_VIN', 'training')} friction={os.environ.get('PERTURB_FRICTION', 'training')} "
-      f"delay={DELAY} steps", flush=True)
+      f"delay={DELAY} steps lag={os.environ.get('PERTURB_LAG', '0')} x 5 ms", flush=True)
 names = list(base.scene.terrain.terrain_generator.sub_terrains)
 checked = False
 total = 0.0
