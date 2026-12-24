@@ -4,7 +4,7 @@ Training XgoDuck to walk on rough ground (stairs, bumps, slopes) with the tools 
 PRO R9700 and one Ryzen AI Max+ 395 APU. This page collects what was tried, what was measured and what worked.
 Setup and speed: [README.md](README.md).
 
-Status 2026-12-24 11:30. Simulation only: no policy from this page has run on a real XgoDuck yet.
+Status 2026-12-24 15:40. Simulation only: no policy from this page has run on a real XgoDuck yet.
 
 ## Summary
 
@@ -83,6 +83,8 @@ Means over training seeds (number of seeds in brackets). Falls: hard ground, sum
 | Actor sees a 0.6 x 0.4 m height map (1) | stairs 1.6, bumps 3.4, slopes 29.8 | | | |
 | Same, 30% slopes (1) | 10.7 | | | |
 | Same + 3x pushes (1) | 16.0 | 21.3 | | |
+| **Head ToF** (VL53L5CX 8 x 8 at 5 Hz, level, clip 3 m; `XGODUCK_TOF=1`) | | | | |
+| Best setting + head ToF (2) | 2.87 (stairs 1.53) | 4.2 | ~73% | 51 / 65% |
 
 Turn shares "a / b" are slow (0.5-1.0 rad/s) / fast (1.25-1.6 rad/s) commands.
 
@@ -256,7 +258,9 @@ Evaluation: `EVAL_SEED`, `EVAL_PUSH=1`, `EVAL_NO_TURN=1`, `EVAL_REWARDS=1` (`eva
 - Done: the best setting trained from zero in one pipeline (random terrain then mixed, both with the new settings),
   two seeds: 2.65 falls, 3.05 with pushes, walking about 77%, turning about 74% / 78%, matching the warm-started best.
 - Robustness: timing under walking load on a real duck; motor-strength variation beyond the battery-voltage range.
-- The head's VL53L5CX ToF sensor in simulation: the runtime reads it at 8 x 8 zones and 5 Hz on the STM32
-  (`docs/tof.md`); its direction on the head is still to be confirmed.
+- Head ToF (`XGODUCK_TOF=1`, `tasks/tof.py`, checked with `tof_check.py`): mounted level as in the robot model it
+  reaches the floor only 1.2-2 m ahead and gave no gain over blind (two seeds: 2.87 against 2.72 falls; stairs and
+  slow turns worse on average). The real mounting angle is not documented; a downward tilt (`XGODUCK_TOF_PITCH`)
+  would see closer ground. A ToF policy also needs a runtime change (0.3.10 feeds exactly 61 inputs).
 - Cheaper servos: would need position feedback (the policy reads joint angles and speeds); a weaker head-servo model
   could be tested in simulation first.
