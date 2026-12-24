@@ -61,7 +61,7 @@ m = {
   "final_checkpoint": f, "final_sha256": sha(os.path.join(d, f)) if f else None,
   "eval": res, "hard_total_stairs_grid_slope": round(sum(res.get("hard", {}).get(k, {}).get("fell_pct", 0)
                for k in ("pyramid_stairs", "random_grid", "pyramid_slope")), 2) if res.get("hard") else None,
-  "eval_env": {"XGODUCK_SLOPE_TERRAIN": os.environ.get("XGODUCK_SLOPE_TERRAIN", "hfield")},
+  "eval_env": {"XGODUCK_SLOPE_TERRAIN": os.environ.get("XGODUCK_SLOPE_TERRAIN", "hfield"), **{k: v for k, v in os.environ.items() if k.startswith("XGODUCK_TOF") or k == "XGODUCK_ACTOR_SCAN"}},
   "video": E["M_VIDEO"] or None,
 }
 json.dump(m, open(out, "w"), indent=2)
@@ -87,7 +87,7 @@ until D=$(sed 's/\x1b\[[0-9;]*m//g' "$L" 2>/dev/null | grep -oE 'Logging experim
   sleep 10
 done
 D="$REPO/$D"
-RUNB="docker run --rm --device /dev/kfd --device /dev/dri --group-add 44 --group-add 991 -e HIP_VISIBLE_DEVICES=${CARD:-1} -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 ${XGODUCK_SLOPE_TERRAIN:+-e XGODUCK_SLOPE_TERRAIN=$XGODUCK_SLOPE_TERRAIN} ${XGODUCK_ACTOR_SCAN:+-e XGODUCK_ACTOR_SCAN=$XGODUCK_ACTOR_SCAN} -v $REPO:/work -v $HOME/.cache/xgoduck/kc-${IMG//[:\/]/-}-w64:/root/.cache/warp"
+RUNB="docker run --rm --device /dev/kfd --device /dev/dri --group-add 44 --group-add 991 -e HIP_VISIBLE_DEVICES=${CARD:-1} -e HIPRTC_COMPILE_OPTIONS_APPEND=-mwavefrontsize64 -e MJW_LAUNCH_CACHE=0 ${XGODUCK_SLOPE_TERRAIN:+-e XGODUCK_SLOPE_TERRAIN=$XGODUCK_SLOPE_TERRAIN} ${XGODUCK_ACTOR_SCAN:+-e XGODUCK_ACTOR_SCAN=$XGODUCK_ACTOR_SCAN} ${XGODUCK_TOF:+-e XGODUCK_TOF=$XGODUCK_TOF} ${XGODUCK_TOF_PITCH:+-e XGODUCK_TOF_PITCH=$XGODUCK_TOF_PITCH} ${XGODUCK_TOF_CLIP:+-e XGODUCK_TOF_CLIP=$XGODUCK_TOF_CLIP} ${XGODUCK_TOF_GROUPS:+-e XGODUCK_TOF_GROUPS=$XGODUCK_TOF_GROUPS} -v $REPO:/work -v $HOME/.cache/xgoduck/kc-${IMG//[:\/]/-}-w64:/root/.cache/warp"
 RUN="$RUNB $IMG"
 dv=/sys/bus/pci/devices/${PCI:-0000:0b:00.0}; mk=${MEMKIND:-vram}
 # 3. watch it

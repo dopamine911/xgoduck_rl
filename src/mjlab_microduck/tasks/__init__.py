@@ -54,7 +54,11 @@ class MicroduckOnPolicyRunner(VelocityOnPolicyRunner):
                 k = n_new - n_old
                 w = old["mlp.0.weight"]
                 old["mlp.0.weight"] = torch.cat([w, torch.zeros(w.shape[0], k, dtype=w.dtype)], dim=1)
-                for key, fill in (("obs_normalizer._mean", 0.14), ("obs_normalizer._var", 0.1 ** 2), ("obs_normalizer._std", 0.1)):
+                # XGODUCK_PAD_MEAN / XGODUCK_PAD_STD: normaliser start for the new columns (default height-scan scale;
+                # ToF inputs are distance / clip, mostly near 1).
+                _pm = float(os.environ.get("XGODUCK_PAD_MEAN") or 0.14)
+                _ps = float(os.environ.get("XGODUCK_PAD_STD") or 0.1)
+                for key, fill in (("obs_normalizer._mean", _pm), ("obs_normalizer._var", _ps ** 2), ("obs_normalizer._std", _ps)):
                     v = old[key]
                     old[key] = torch.cat([v, torch.full((*v.shape[:-1], k), fill, dtype=v.dtype)], dim=-1)
                 for st in sd["optimizer_state_dict"]["state"].values():
@@ -546,6 +550,29 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
         if os.environ.get("XGODUCK_ACTOR_SCAN", "") not in ("", "0"):
             cfg.observations["actor"].terms["height_scan"] = _ObsTermCfg(
                 func=_height_scan, params={"sensor_name": "base_height_scan"})
+    # XGODUCK_TOF=1: the head's VL53L5CX (8 x 8 zones, 45 deg, 5 frames/s) as 64 more actor and critic inputs,
+    # appended after the existing ones (tasks/tof.py: geometry, zone order, noise). The critic gets a clean copy (no
+    # noise or dropouts). XGODUCK_TOF_PITCH (deg, default 0 = level at HOME) tilts the sensor down,
+    # XGODUCK_TOF_CLIP (m, default 1.5) caps the reading. Resume a blind checkpoint with XGODUCK_PAD_INPUTS=1.
+    # Not deployable as is: runtime 0.3.10 feeds exactly 61 inputs and does not pass the ToF to the policy.
+    if os.environ.get("XGODUCK_TOF", "") not in ("", "0"):
+        from mjlab.managers import ObservationTermCfg as _ObsTermCfg
+        from mjlab.sensor import ObjRef, RayCastSensorCfg
+        from mjlab_microduck.tasks.tof import ZONE_FOVY_DEG, ToFPatternCfg, tof_zones
+
+        _clip = float(os.environ.get("XGODUCK_TOF_CLIP") or 1.5)
+        cfg.scene.sensors = (*cfg.scene.sensors, RayCastSensorCfg(
+            name="head_tof",
+            frame=ObjRef(type="site", name="tof", entity="robot"),
+            pattern=ToFPatternCfg(width=8, height=8, fovy=ZONE_FOVY_DEG,
+                                  pitch_deg=float(os.environ.get("XGODUCK_TOF_PITCH") or 0.0)),
+            ray_alignment="base", max_distance=3.5, exclude_parent_body=True,
+            include_geom_groups=tuple(int(g) for g in (os.environ.get("XGODUCK_TOF_GROUPS") or "0").split(",")),
+        ))
+        _p = {"sensor_name": "head_tof", "clip": _clip, "period_steps": 10}
+        cfg.observations["actor"].terms["tof"] = _ObsTermCfg(func=tof_zones, params=dict(_p))
+        cfg.observations["critic"].terms["tof"] = _ObsTermCfg(
+            func=tof_zones, params={**_p, "noise_frac": 0.0, "noise_abs": 0.0, "dropout": 0.0})
     # XGODUCK_FOOT_TARGET=0.03: foot lift target (m) of foot_clearance and foot_swing_height (default 0.02). Hard
     # stairs are up to 1.5 cm per step and bumps up to 1 cm (Velocity-Rough), so 2 cm leaves 5 mm over a stair edge.
     if os.environ.get("XGODUCK_FOOT_TARGET"):
