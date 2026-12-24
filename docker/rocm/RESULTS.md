@@ -4,7 +4,7 @@ Training XgoDuck to walk on rough ground (stairs, bumps, slopes) with the tools 
 PRO R9700 and one Ryzen AI Max+ 395 APU. This page collects what was tried, what was measured and what worked.
 Setup and speed: [README.md](README.md).
 
-Status 2026-12-23. Simulation only: no policy from this page has run on a real XgoDuck yet.
+Status 2026-12-23 22:40. Simulation only: no policy from this page has run on a real XgoDuck yet.
 
 ## Summary
 
@@ -135,9 +135,25 @@ Compared with LuwuDynamics/xgoduck_runtime_arduino 0.3.10 (`python/rl_core.py`, 
   runs with this offset too.
 - **Smoothing not in training**: the runtime blends actions (`ACTION_ALPHA` 0.35 legs, 0.45 head), filters the gyro
   and joint speeds (EMA) and estimates gravity with a complementary filter.
-- `sim2sim_eval.py` runs an ONNX file with these switched on one at a time (`RT_FILTER`, `RT_HOME`, `RT_SENSE`, `RT=1`
-  for all). Pending a GPU run: Warp's CPU backend does not reproduce the GPU physics (the training checkpoint falls
-  there too), so CPU results are not valid.
+- `sim2sim_eval.py` runs the ONNX file itself with these switched on one at a time (`RT_FILTER`, `RT_HOME`,
+  `RT_SENSE`, `RT=1` for all; eval seed 1, 1,024 robots per terrain, hard ground). Under training conditions it
+  reproduces `eval_rough.py` (onnxruntime check 8e-8). Warp's CPU backend does not reproduce the GPU physics (the
+  training checkpoint falls there too), so run it on a GPU.
+
+| Policy, runtime processing | Falls, hard ground | Walk | Turn |
+|---|---|---|---|
+| Best policy, training conditions | 1.9 | 77-83% | 65-68% |
+| + action smoothing only / home pose only / sensor smoothing only | 3.2 / 2.5 / 2.0 | 73-83% | 64-66% |
+| + all three | 3.3 | 73-77% | 64-66% |
+| + all three, with its training pushes | 5.2 | 72-77% | 64-65% |
+| Shipped `xgoduck_walk.onnx` (runtime 0.3.10), training conditions | 37.7 | 72-78% | 86-90% |
+| Shipped, all three | 52.1 | 66-71% | 82-84% |
+| Shipped, all three, with pushes | 58.6 | 66-71% | 82-84% |
+
+  The best policy stays well inside the bars with the runtime's processing; action smoothing costs the most
+  (about 1.3 falls). The shipped policy is a walking policy for flat ground: on flat ground both fall 0-1%, on hard
+  stairs and bumps it falls about 18-26% each where the best policy falls about 1-2%. It follows turn commands
+  better (82-90% against 64-68%).
 
 ## What the policy asks of the servos
 
@@ -192,8 +208,8 @@ Evaluation: `EVAL_SEED`, `EVAL_PUSH=1`, `EVAL_NO_TURN=1`, `EVAL_REWARDS=1` (`eva
 ## Open
 
 - Train the best setting from zero in one pipeline (random terrain then mixed, both with the new settings), two seeds:
-  confirms the result does not depend on a base model trained with the old reward. Running.
-- Sim-to-sim through the runtime's processing (`sim2sim_eval.py`) on a GPU, for this policy and the shipped one.
+  confirms the result does not depend on a base model trained with the old reward. First seed: 2.7 falls, 3.2 with
+  pushes, walking 75-76%, turning 75-80%: matches the warm-started best. Second seed running.
 - Robustness: control delay and motor-strength variation in training, tests against deliberately wrong physics.
 - The head's VL53L5CX 8 x 8 ToF sensor in simulation (direction on the head still to be confirmed).
 - Cheaper servos: would need position feedback (the policy reads joint angles and speeds); a weaker head-servo model
