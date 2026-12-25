@@ -19,6 +19,11 @@ Stress tests (physics deliberately off from training):
   PERTURB_FRICTION=<mu> fixed foot friction (training 0.2-0.8).
   PERTURB_DELAY=<n>     extra action delay of n policy steps (20 ms each), on top of the servo model's 1.5 ms.
   PERTURB_LAG=<n>       fixed command delay of n physics steps (5 ms each) at the actuator (mjlab delay buffer).
+Fixed commands (the movements the duck's runtime actually sends):
+  FIXED_TWIST="vx,vy,wz"  every robot gets this command for the whole episode (no resampling, no standing envs, no
+                          heading control, head-pose command zero, command curricula off). Reported per terrain:
+                          achieved share of each non-zero component (mean actual / command over alive steps) and the
+                          drift on zero components (mean actual, m/s or rad/s).
 Reports, per terrain (difficulty band), share of robots that fell and the walking / turning shares.
 """
 
@@ -100,6 +105,24 @@ if os.environ.get("PERTURB_LAG"):  # fixed command delay in physics steps (5 ms)
 DELAY = int(os.environ.get("PERTURB_DELAY", "0"))
 print(f"stress: vin={os.environ.get('PERTURB_VIN', 'training')} friction={os.environ.get('PERTURB_FRICTION', 'training')} "
       f"delay={DELAY} steps lag={os.environ.get('PERTURB_LAG', '0')} x 5 ms", flush=True)
+FIXED = [float(v) for v in os.environ["FIXED_TWIST"].split(",")] if os.environ.get("FIXED_TWIST") else None
+if FIXED:
+    tw = base.commands["twist"]
+    tw.ranges.lin_vel_x, tw.ranges.lin_vel_y = (FIXED[0], FIXED[0]), (FIXED[1], FIXED[1])
+    tw.ranges.ang_vel_z = (FIXED[2], FIXED[2])
+    for attr in ("rel_standing_envs", "rel_forward_envs", "rel_turn_in_place_envs", "rel_backward_envs",
+                 "rel_heading_envs", "rel_world_envs", "independent_command_fraction"):
+        if hasattr(tw, attr):
+            setattr(tw, attr, 0.0)
+    if hasattr(tw, "heading_command"):
+        tw.heading_command, tw.ranges.heading = False, None
+    tw.resampling_time_range = (1000.0, 1000.0)
+    if "head_pose" in base.commands:
+        base.commands["head_pose"].ranges = ((0.0, 0.0),) * 4
+        base.commands["head_pose"].zero_command_prob = 1.0
+    for k in [k for k in base.curriculum if "command" in k or "head_pose" in k or "standing" in k]:
+        base.curriculum.pop(k)
+    print(f"fixed twist vx={FIXED[0]} vy={FIXED[1]} wz={FIXED[2]}", flush=True)
 names = list(base.scene.terrain.terrain_generator.sub_terrains)
 checked = False
 total = 0.0
@@ -119,6 +142,8 @@ for name in names:
     fell = torch.zeros(envs, dtype=torch.bool, device=dev)
     done_once = torch.zeros(envs, dtype=torch.bool, device=dev)
     fs, fn, ts, tn = 0.0, 0, 0.0, 0
+    acc = torch.zeros(3, device=dev)  # summed actual vx, vy, wz over alive robot-steps (fixed-twist mode)
+    na = 0
     filt = torch.zeros(envs, 14, device=dev)
     raw_prev = torch.zeros(envs, 14, device=dev)
     gyro_f = None
@@ -162,6 +187,9 @@ for name in names:
             alive = ~done_once
             v = robot.data.root_link_lin_vel_b[:, 0]
             w = robot.data.root_link_ang_vel_b[:, 2]
+            if FIXED:
+                act = torch.stack([robot.data.root_link_lin_vel_b[:, 0], robot.data.root_link_lin_vel_b[:, 1], w], 1)
+                acc += (act * alive.unsqueeze(1)).sum(0); na += int(alive.sum())
             mf = alive & (cmd[:, 0].abs() >= 0.15)
             fs += float((v[mf] / cmd[mf, 0]).sum()); fn += int(mf.sum())
             mt = alive & (cmd[:, 2].abs() >= 0.5)
@@ -174,6 +202,12 @@ for name in names:
         total += 100 * f
     print(f"{name:<15} difficulty {band}: fell {f:6.1%} of {envs}, walk share {fs / max(fn, 1):.2f}, "
           f"turn share {ts / max(tn, 1):.2f}", flush=True)
+    if FIXED:
+        achieved = (acc / max(na, 1)).tolist()
+        parts = []
+        for label, c, a in zip(("vx", "vy", "wz"), FIXED, achieved):
+            parts.append(f"{label} {a / c:.2f} of {c:+g}" if c else f"{label} drift {a:+.3f}")
+        print(f"{name:<15} fixed: " + ", ".join(parts), flush=True)
     env.close()
     del env
 print(f"total falls stairs+grid+slope: {total:.1f}")
