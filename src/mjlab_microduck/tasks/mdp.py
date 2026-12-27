@@ -4925,9 +4925,13 @@ class VelocityCommandCommandOnly(UniformVelocityCommand):
                 maximum = ranges[axis][1] if sign > 0 else -ranges[axis][0]
                 if maximum <= 0:
                     raise ValueError("Independent commands require signed velocity ranges")
-                # Avoid nearly-zero commands in the independent practice sets.
+                # Avoid nearly-zero commands in the independent practice sets. The floor (share of the axis
+                # maximum, default 0.4) is cfg.independent_min_frac (XGODUCK_INDEP_MIN_FRAC): at 0.4 turns on the
+                # spot are only trained at 0.6-1.5 rad/s, below what the duck runtime sends (heading hold
+                # <= 0.3, keyboard / phone 0.5 rad/s), and those slow turns failed in sim2sim tests (2026-12-25).
+                lo = getattr(self.cfg, "independent_min_frac", 0.4)
                 self.vel_command_b[ids, axis] = sign * torch.empty(
-                    len(ids), device=self.device).uniform_(0.4 * maximum, maximum)
+                    len(ids), device=self.device).uniform_(lo * maximum, maximum)
             self.is_standing_env[env_ids] = bucket == 6
             self.is_heading_env[env_ids] = False
             self.is_world_env[env_ids] = False

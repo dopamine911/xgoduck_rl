@@ -607,6 +607,10 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
     if command_mix and not kwargs.get("play", False):
         command = cfg.commands["twist"]
         command.independent_command_fraction = 0.10
+        # XGODUCK_INDEP_MIN_FRAC: lowest command of the single-axis practice sets, as a share of the axis maximum
+        # (default 0.4; mdp.VelocityCommandCommandOnly).
+        if os.environ.get("XGODUCK_INDEP_MIN_FRAC"):
+            command.independent_min_frac = float(os.environ["XGODUCK_INDEP_MIN_FRAC"])
         command.rel_standing_envs = 0.10
         command.rel_forward_envs = 0.0
         command.rel_turn_in_place_envs = 0.0
