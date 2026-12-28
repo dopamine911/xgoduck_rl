@@ -19,6 +19,8 @@ Stress tests (physics deliberately off from training):
   PERTURB_FRICTION=<mu> fixed foot friction (training 0.2-0.8).
   PERTURB_DELAY=<n>     extra action delay of n policy steps (20 ms each), on top of the servo model's 1.5 ms.
   PERTURB_LAG=<n>       fixed command delay of n physics steps (5 ms each) at the actuator (mjlab delay buffer).
+EVAL_REWARDS=1 also prints each training reward term's mean per alive robot-step (the env's reward config, so set the
+training switches, e.g. XGODUCK_YAW_ONLY=1); EVAL_TERRAINS=flat,... limits the terrain types.
 Fixed commands (the movements the duck's runtime actually sends):
   FIXED_TWIST="vx,vy,wz"  every robot gets this command for the whole episode (no resampling, no standing envs, no
                           heading control, head-pose command zero, command curricula off). Reported per terrain:
@@ -124,6 +126,8 @@ if FIXED:
         base.curriculum.pop(k)
     print(f"fixed twist vx={FIXED[0]} vy={FIXED[1]} wz={FIXED[2]}", flush=True)
 names = list(base.scene.terrain.terrain_generator.sub_terrains)
+if os.environ.get("EVAL_TERRAINS"):
+    names = [n for n in names if n in os.environ["EVAL_TERRAINS"].split(",")]
 checked = False
 total = 0.0
 for name in names:
@@ -144,6 +148,9 @@ for name in names:
     fs, fn, ts, tn = 0.0, 0, 0.0, 0
     acc = torch.zeros(3, device=dev)  # summed actual vx, vy, wz over alive robot-steps (fixed-twist mode)
     na = 0
+    rman = env.unwrapped.reward_manager
+    rsum = torch.zeros(len(rman._term_names), device=dev)
+    nr = 0
     filt = torch.zeros(envs, 14, device=dev)
     raw_prev = torch.zeros(envs, 14, device=dev)
     gyro_f = None
@@ -187,6 +194,8 @@ for name in names:
             alive = ~done_once
             v = robot.data.root_link_lin_vel_b[:, 0]
             w = robot.data.root_link_ang_vel_b[:, 2]
+            rsum += (rman._step_reward * alive.unsqueeze(1)).sum(dim=0)
+            nr += int(alive.sum())
             if FIXED:
                 act = torch.stack([robot.data.root_link_lin_vel_b[:, 0], robot.data.root_link_lin_vel_b[:, 1], w], 1)
                 acc += (act * alive.unsqueeze(1)).sum(0); na += int(alive.sum())
@@ -202,6 +211,10 @@ for name in names:
         total += 100 * f
     print(f"{name:<15} difficulty {band}: fell {f:6.1%} of {envs}, walk share {fs / max(fn, 1):.2f}, "
           f"turn share {ts / max(tn, 1):.2f}", flush=True)
+    if os.environ.get("EVAL_REWARDS"):
+        per = {t: float(rsum[i]) / max(nr, 1) for i, t in enumerate(rman._term_names)}
+        print(f"{name:<15} rewards: total {sum(per.values()):+.3f} | " + ", ".join(
+            f"{t} {v:+.3f}" for t, v in per.items() if abs(v) >= 0.005), flush=True)
     if FIXED:
         achieved = (acc / max(na, 1)).tolist()
         parts = []
