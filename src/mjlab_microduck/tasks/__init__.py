@@ -495,6 +495,12 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
         # XGODUCK_PUSH_INTERVAL="1,3": seconds between random pushes (default 2-5 s).
         cfg.events["push_robot"].interval_range_s = tuple(
             float(v) for v in os.environ.get("XGODUCK_PUSH_INTERVAL", "2,5").split(","))
+        # XGODUCK_PUSH_STILL_SCALE=0.4: pushes x 0.4 for robots told to stand or turn on the spot (walking command
+        # below 0.05 m/s), so 2.5x pushes become normal-strength there (mdp.push_by_setting_velocity_still_scaled).
+        if os.environ.get("XGODUCK_PUSH_STILL_SCALE"):
+            cfg.events["push_robot"].func = microduck_mdp.push_by_setting_velocity_still_scaled
+            cfg.events["push_robot"].params["still_scale"] = float(os.environ["XGODUCK_PUSH_STILL_SCALE"])
+            cfg.events["push_robot"].params["still_threshold"] = 0.05
     actor = cfg.observations["actor"].terms
     actor["base_ang_vel"].noise.n_min = -0.06
     actor["base_ang_vel"].noise.n_max = 0.06

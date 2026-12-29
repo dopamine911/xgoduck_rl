@@ -4586,6 +4586,32 @@ class FreezeThenJointPositionAction(_JointAction):
         super().process_actions(actions)
 
 
+def push_by_setting_velocity_still_scaled(
+    env: ManagerBasedRlEnv,
+    env_ids: torch.Tensor,
+    velocity_range: dict[str, tuple[float, float]],
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+    command_name: str = "twist",
+    still_threshold: float = 0.05,
+    still_scale: float = 0.4,
+) -> None:
+    """mjlab push_by_setting_velocity, scaled by `still_scale` for robots whose commanded walking speed
+    (|vx, vy|) is below `still_threshold`: standing and turning on the spot get gentler pushes.
+
+    Why (2026-12-28): with 2.5x pushes the yaw-only policies stop turning on the spot (0% of a 0.5 rad/s turn,
+    against 65-76% with normal pushes); standing firm beats stepping round slowly when shoves are strong.
+    """
+    asset: Entity = env.scene[asset_cfg.name]
+    vel_w = asset.data.root_link_vel_w[env_ids]
+    keys = ["x", "y", "z", "roll", "pitch", "yaw"]
+    ranges = torch.tensor([velocity_range.get(k, (0.0, 0.0)) for k in keys], device=env.device)
+    delta = ranges[:, 0] + (ranges[:, 1] - ranges[:, 0]) * torch.rand(vel_w.shape, device=env.device)
+    cmd = env.command_manager.get_command(command_name)[env_ids]
+    still = torch.linalg.vector_norm(cmd[:, :2], dim=-1) < still_threshold
+    delta = torch.where(still.unsqueeze(1), delta * still_scale, delta)
+    asset.write_root_link_velocity_to_sim(vel_w + delta, env_ids=env_ids)
+
+
 def push_by_setting_velocity_after_delay(
     env: ManagerBasedRlEnv,
     env_ids: torch.Tensor,
