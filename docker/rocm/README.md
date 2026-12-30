@@ -57,7 +57,7 @@ comparison, a MicroDuck paper reports ~68,000 steps/s on an RTX 5090 (arXiv 2611
   #1148, #1145) cherry-picked onto the pinned mjlab 1.3.0: a partial reset no longer advances other envs' commands,
   observation history or interval-event timers, and auto-reset equals an explicit reset(). 17 of the 19 tests those
   commits added pass (the 2 others test a motion-tracking refresh from mjlab 1.5, left out). xgoduck's command terms
-  take the new `env_ids` argument; `tasks_smoke.py` builds and steps all 13 XgoDuck tasks.
+  take the new `env_ids` argument; `tasks_smoke.py` builds and steps all 14 XgoDuck tasks.
 
 ## Heightfield slopes trip walking feet (any GPU, also MuJoCo C)
 
