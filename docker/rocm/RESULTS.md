@@ -4,7 +4,7 @@ Training XgoDuck to walk on rough ground (stairs, bumps, slopes) with the tools 
 PRO R9700 and one Ryzen AI Max+ 395 APU. This page collects what was tried, what was measured and what worked.
 Setup and speed: [README.md](README.md).
 
-Status 2026-12-24 15:40. Simulation only: no policy from this page has run on a real XgoDuck yet.
+Status 2026-12-30. Simulation only: no policy from this page has run on a real XgoDuck yet.
 
 ## Summary
 
@@ -28,6 +28,27 @@ without changes (see [Deployment notes](#deployment-notes)).
 
 The main finding behind it: the default turn reward paid the robot for **not walking** (below). Fixing that one term
 let strong pushes cut falls without the robot giving up turning, which every earlier attempt did.
+
+## Release candidate rc1 (2026-12-30)
+
+The from-zero seed-42 policy (both stages with the best setting: yaw-only turn reward, 2.5x pushes every 1-3 s), chosen
+as release candidate. ONNX sha256 `cfca6d37f2dc7495202e70122b8e004e49c3558c71b1f438e8962bac041a0ec4` (checkpoint
+`e5a41eb2351d6f71f9e3112fba764a35fcff46fcd59fd5df6f0cc1f089123be6`, xgoduck_rl `9e49549`). Same metadata as the shipped
+`xgoduck_walk.onnx` (joint names, home pose, observation names, action scale, input [1, 61], output [1, 14]).
+
+| | rc1 | Shipped walk |
+|---|---|---|
+| Falls, hard ground / with pushes / with runtime processing | 2.7 / 3.2 / 3.2 | 37.7 / - / 52.1 |
+| Falls with no turn commands | 4.2 | - |
+| Walk 0.1 / 0.2 m/s; walk 0.2 + turn 0.5 rad/s (flat, runtime processing) | 69% / 88%; 85% / 84% | 88% / 82%; 81% / 89% |
+| Turn on the spot 0.3 / +-0.5 / 1.0 rad/s | -6% / 48-65% / 73% | 41% / 76-78% / 87% |
+| Fixed command delay 15 / 30 / 40 ms (hard ground falls) | 2.5 / 14.5 / 51.7 | - |
+
+Known limit: slow turns on the spot (the runtime's heading hold uses up to 0.3 rad/s). Experiments to fix it
+(slow-turn practice `XGODUCK_INDEP_MIN_FRAC`, a start from the shipped weights `onnx_to_ckpt.py`, gentler pushes when
+still `XGODUCK_PUSH_STILL_SCALE`, two seeds each) did not make it reliable together with the strong pushes; scored with
+the training reward, turning on the spot pays more than standing (`sim2sim_eval.py EVAL_REWARDS=1`), so this is a
+learning gap, not a reward shortcut.
 
 ## How results are measured
 
@@ -250,6 +271,10 @@ Base run: `docker/rocm/train.sh Mjlab-Velocity-Rough-XgoDuck` with default (rand
 | `XGODUCK_CRITIC_SCAN`, `XGODUCK_ACTOR_SCAN` | height scan for the critic / actor |
 | `XGODUCK_PROMOTE_ERROR`, `XGODUCK_DIFFICULTY_RANGE` | terrain curriculum promotion and difficulty range |
 | `XGODUCK_DELAY_MIN`, `XGODUCK_DELAY_MAX` | walking command-delay range in 5 ms physics steps (default 1, 6 = 5-30 ms) |
+| `XGODUCK_INDEP_MIN_FRAC` | lowest single-axis practice command, share of the axis maximum (default 0.4) |
+| `XGODUCK_PUSH_STILL_SCALE` | push scale for robots told to stand or turn on the spot (default off) |
+| `XGODUCK_TOF`, `XGODUCK_TOF_PITCH`, `XGODUCK_TOF_CLIP` | head ToF as 64 more inputs (default off) |
+| `XGODUCK_PAD_MEAN`, `XGODUCK_PAD_STD` | normaliser start for padded inputs |
 
 Evaluation: `EVAL_SEED`, `EVAL_PUSH=1`, `EVAL_NO_TURN=1`, `EVAL_REWARDS=1` (`eval_rough.py`).
 
