@@ -50,6 +50,22 @@ still `XGODUCK_PUSH_STILL_SCALE`, two seeds each) did not make it reliable toget
 the training reward, turning on the spot pays more than standing (`sim2sim_eval.py EVAL_REWARDS=1`), so this is a
 learning gap, not a reward shortcut.
 
+### Falls and getting up (rc1)
+
+`recovery_eval.py`: rc1 walks, shoves every 8 s knock it over, and the runtime's rules switch to a get-up policy and
+back (pitch > 55 or roll > 35 deg for 0.15 s; upright < 15 deg for 1 s), with the runtime's processing. It uses the get-up
+tasks' robot model, where every link collides: the walking model lets the legs pass through the ground, so no
+get-up can push on them there. 40 s, 512 robots, hard ground:
+
+| Get-up policy | Flat | Stairs | Bumps | Slopes | Back to walking p50 / p90 |
+|---|---|---|---|---|---|
+| Shipped `xgoduck_getup.onnx` | 99.8% | 98.8% | 98.9% | 99.8% | 2.0-2.1 / 2.6-3.0 s |
+| VelStand model_2999 (this repo) | 99.8% | 99.2% | 99.4% | 99.3% | 1.7-1.8 / 2.4-2.7 s |
+
+Walking alone with full leg collisions (no shoves, random commands, 40 s): 0 / 28-30 / 26-34 / 2 falls per 512
+robots on flat / stairs / bumps / slopes, against 21 / 34 on stairs / bumps in the walking model. Leg collisions cost
+rc1 little, and a get-up for rough ground needs no new training.
+
 ## How results are measured
 
 - **Training**: each experiment resumes the same Velocity-Rough checkpoint (5,000 iterations on random terrain,
