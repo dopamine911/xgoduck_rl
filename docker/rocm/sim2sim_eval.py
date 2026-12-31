@@ -19,6 +19,11 @@ Stress tests (physics deliberately off from training):
   PERTURB_FRICTION=<mu> fixed foot friction (training 0.2-0.8).
   PERTURB_DELAY=<n>     extra action delay of n policy steps (20 ms each), on top of the servo model's 1.5 ms.
   PERTURB_LAG=<n>       fixed command delay of n physics steps (5 ms each) at the actuator (mjlab delay buffer).
+  PERTURB_MASS=<s>      trunk mass x s (training +-5%; pseudo_inertia alpha = ln(s) / 2, inertia scaled with it).
+  PERTURB_COM="x,y,z"   fixed trunk centre-of-mass offset in m (training +-2.5 cm x / y, +-3 cm z).
+  PERTURB_JFRIC=<s>     servo friction x s (training 0.9-1.3).
+  PERTURB_ARMATURE=<s>  servo armature x s (training 0.9-1.1).
+  PERTURB_KP=<kp>       servo firmware position gain (training fixed at 5; not randomised).
 EVAL_REWARDS=1 also prints each training reward term's mean per alive robot-step (the env's reward config, so set the
 training switches, e.g. XGODUCK_YAW_ONLY=1); EVAL_TERRAINS=flat,... limits the terrain types.
 Fixed commands (the movements the duck's runtime actually sends):
@@ -29,6 +34,7 @@ Fixed commands (the movements the duck's runtime actually sends):
 Reports, per terrain (difficulty band), share of robots that fell and the walking / turning shares.
 """
 
+import math
 import os
 import sys
 from copy import deepcopy
@@ -104,6 +110,23 @@ if os.environ.get("PERTURB_FRICTION"):
 if os.environ.get("PERTURB_LAG"):  # fixed command delay in physics steps (5 ms), mjlab actuator delay
     for a in base.scene.entities["robot"].articulation.actuators:
         a.delay_min_lag = a.delay_max_lag = int(os.environ["PERTURB_LAG"])
+if os.environ.get("PERTURB_MASS"):
+    a_ = math.log(float(os.environ["PERTURB_MASS"])) / 2.0
+    base.events["randomize_mass_inertia"].params["alpha_range"] = (a_, a_)
+if os.environ.get("PERTURB_COM"):
+    cx, cy, cz = (float(v) for v in os.environ["PERTURB_COM"].split(","))
+    base.events["base_com"].params["ranges"] = {0: (cx, cx), 1: (cy, cy), 2: (cz, cz)}
+if os.environ.get("PERTURB_JFRIC"):
+    f_ = float(os.environ["PERTURB_JFRIC"])
+    base.events["randomize_joint_friction"].params["scale_range"] = (f_, f_)
+if os.environ.get("PERTURB_ARMATURE"):
+    f_ = float(os.environ["PERTURB_ARMATURE"])
+    base.events["randomize_armature"].params["ranges"] = (f_, f_)
+if os.environ.get("PERTURB_KP"):
+    for a in base.scene.entities["robot"].articulation.actuators:
+        a.kp_fw = float(os.environ["PERTURB_KP"])
+print("physics stress: " + ", ".join(f"{k}={os.environ[k]}" for k in ("PERTURB_MASS", "PERTURB_COM", "PERTURB_JFRIC",
+                                                                       "PERTURB_ARMATURE", "PERTURB_KP") if os.environ.get(k)), flush=True)
 DELAY = int(os.environ.get("PERTURB_DELAY", "0"))
 print(f"stress: vin={os.environ.get('PERTURB_VIN', 'training')} friction={os.environ.get('PERTURB_FRICTION', 'training')} "
       f"delay={DELAY} steps lag={os.environ.get('PERTURB_LAG', '0')} x 5 ms", flush=True)
