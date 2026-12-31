@@ -402,7 +402,7 @@ XgoduckRlCfg = replace(
 )
 
 
-from mjlab.managers import RewardTermCfg
+from mjlab.managers import EventTermCfg, RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 
 from .xgoduck_physics import configure_xgoduck_physics
@@ -495,6 +495,27 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
         # XGODUCK_PUSH_INTERVAL="1,3": seconds between random pushes (default 2-5 s).
         cfg.events["push_robot"].interval_range_s = tuple(
             float(v) for v in os.environ.get("XGODUCK_PUSH_INTERVAL", "2,5").split(","))
+        # Robustness switches (sim2sim physics stress 2026-12-31: a 30% softer servo gain gave 8.3 falls against 3.3,
+        # walking 42% against 68%; armature x1.5 7.4 falls; trunk mass +20% no effect).
+        # XGODUCK_KP_RANGE="0.7,1.3": servo firmware gain x U(range) per episode (mdp.randomize_delayed_actuator_gains;
+        # training otherwise uses kp_fw 5 exactly).
+        if os.environ.get("XGODUCK_KP_RANGE"):
+            _lo, _hi = (float(v) for v in os.environ["XGODUCK_KP_RANGE"].split(","))
+            cfg.events["randomize_motor_gains"] = EventTermCfg(
+                func=microduck_mdp.randomize_delayed_actuator_gains, mode="reset",
+                params={"asset_cfg": SceneEntityCfg("robot"), "operation": "scale",
+                        "kp_range": (_lo, _hi), "kd_range": (1.0, 1.0), "per_env": True})
+        # XGODUCK_COM_RANGE=0.025: final trunk centre-of-mass range (m) of the com_range curriculum, reached after
+        # 500 iterations (default stages 3 / 5 / 10 / 15 mm at 0 / 500 / 1,000 / 1,500 iterations). The startup
+        # base_com (+-2.5 cm) selects no body, so this curriculum is what moves the centre of mass.
+        if os.environ.get("XGODUCK_COM_RANGE") and "com_range" in cfg.curriculum:
+            _r = float(os.environ["XGODUCK_COM_RANGE"])
+            cfg.curriculum["com_range"].params["range_stages"] = [{"step": 0, "range": min(0.003, _r)},
+                                                                  {"step": 12000, "range": _r}]
+        # XGODUCK_ARMATURE_RANGE="0.8,1.4": servo armature scale range (default 0.9-1.1).
+        if os.environ.get("XGODUCK_ARMATURE_RANGE") and "randomize_armature" in cfg.events:
+            cfg.events["randomize_armature"].params["ranges"] = tuple(
+                float(v) for v in os.environ["XGODUCK_ARMATURE_RANGE"].split(","))
         # XGODUCK_PUSH_STILL_SCALE=0.4: pushes x 0.4 for robots told to stand or turn on the spot (walking command
         # below 0.05 m/s), so 2.5x pushes become normal-strength there (mdp.push_by_setting_velocity_still_scaled).
         if os.environ.get("XGODUCK_PUSH_STILL_SCALE"):

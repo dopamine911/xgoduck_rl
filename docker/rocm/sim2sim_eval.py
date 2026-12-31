@@ -20,7 +20,8 @@ Stress tests (physics deliberately off from training):
   PERTURB_DELAY=<n>     extra action delay of n policy steps (20 ms each), on top of the servo model's 1.5 ms.
   PERTURB_LAG=<n>       fixed command delay of n physics steps (5 ms each) at the actuator (mjlab delay buffer).
   PERTURB_MASS=<s>      trunk mass x s (training +-5%; pseudo_inertia alpha = ln(s) / 2, inertia scaled with it).
-  PERTURB_COM="x,y,z"   fixed trunk centre-of-mass offset in m (training +-2.5 cm x / y, +-3 cm z).
+  PERTURB_COM="x,y,z"   fixed trunk centre-of-mass offset in m (through the per-reset randomize_com, its curriculum off;
+                        training reaches +-1.5 cm through that curriculum; the startup base_com selects no body).
   PERTURB_JFRIC=<s>     servo friction x s (training 0.9-1.3).
   PERTURB_ARMATURE=<s>  servo armature x s (training 0.9-1.1).
   PERTURB_KP=<kp>       servo firmware position gain (training fixed at 5; not randomised).
@@ -115,7 +116,10 @@ if os.environ.get("PERTURB_MASS"):
     base.events["randomize_mass_inertia"].params["alpha_range"] = (a_, a_)
 if os.environ.get("PERTURB_COM"):
     cx, cy, cz = (float(v) for v in os.environ["PERTURB_COM"].split(","))
-    base.events["base_com"].params["ranges"] = {0: (cx, cx), 1: (cy, cy), 2: (cz, cz)}
+    # the per-reset randomize_com (trunk) sets the offset (the startup base_com selects no body); its curriculum
+    # (com_range) would overwrite the range during the evaluation, so it is switched off here
+    base.events["randomize_com"].params["ranges"] = {0: (cx, cx), 1: (cy, cy), 2: (cz, cz)}
+    base.curriculum.pop("com_range", None)
 if os.environ.get("PERTURB_JFRIC"):
     f_ = float(os.environ["PERTURB_JFRIC"])
     base.events["randomize_joint_friction"].params["scale_range"] = (f_, f_)

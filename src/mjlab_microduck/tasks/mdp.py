@@ -3282,8 +3282,12 @@ def randomize_delayed_actuator_gains(
     kd_range: tuple[float, float],
     asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
     operation: str = "scale",
+    per_env: bool = False,
 ):
     """Randomize firmware PD gains per episode (NON-accumulating).
+
+    per_env=True draws one factor per environment from the range. The default draws one per joint and averages them,
+    which narrows the spread (kp_range 0.7-1.3 gave scales 0.88-1.12 over 256 envs, 2026-12-31).
 
     Under the canonical BAM actuator (``bam.mjlab.BamActuator``) gains are scaled
     per-env via ``set_gains``/``reset_gains`` (the actuator owns ``kp_scale``/
@@ -3315,8 +3319,9 @@ def randomize_delayed_actuator_gains(
         if not isinstance(actuator, BamActuator):
             continue
         n_joints = len(actuator.ctrl_ids)
-        kp_samples = torch.rand(len(env_ids), n_joints, device=env.device) * (kp_range[1] - kp_range[0]) + kp_range[0]
-        kd_samples = torch.rand(len(env_ids), n_joints, device=env.device) * (kd_range[1] - kd_range[0]) + kd_range[0]
+        cols = 1 if per_env else n_joints
+        kp_samples = torch.rand(len(env_ids), cols, device=env.device) * (kp_range[1] - kp_range[0]) + kp_range[0]
+        kd_samples = torch.rand(len(env_ids), cols, device=env.device) * (kd_range[1] - kd_range[0]) + kd_range[0]
         # Restore nominal first (prevents accumulation), then apply fresh scale.
         actuator.reset_gains(env_ids)
         actuator.set_gains(
