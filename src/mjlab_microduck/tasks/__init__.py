@@ -646,9 +646,13 @@ def _apply_xgoduck_walk(cfg, robot_cfg=None, command_mix=True, **kwargs):
         command.heading_command = False
         # XGODUCK_TURN_ONLY="0.6": turn-on-the-spot practice only: no walking command, yaw rate uniform in +-value,
         # no single-axis buckets, no standing robots (a short focused stage before mixed training again).
-        if os.environ.get("XGODUCK_TURN_ONLY"):
-            _w = float(os.environ["XGODUCK_TURN_ONLY"])
-            command.ranges.lin_vel_x, command.ranges.lin_vel_y, command.ranges.ang_vel_z = (0.0, 0.0), (0.0, 0.0), (-_w, _w)
+        # XGODUCK_FOCUS="vx,vy,wz": the same for any mix of axes, each command uniform in +-max (0 switches an axis off),
+        # e.g. "0,0.3,0" for sidestep practice. XGODUCK_TURN_ONLY=w equals XGODUCK_FOCUS="0,0,w".
+        _focus = os.environ.get("XGODUCK_FOCUS") or (f"0,0,{os.environ['XGODUCK_TURN_ONLY']}"
+                                                     if os.environ.get("XGODUCK_TURN_ONLY") else "")
+        if _focus:
+            _fx, _fy, _fw = (float(v) for v in _focus.split(","))
+            command.ranges.lin_vel_x, command.ranges.lin_vel_y, command.ranges.ang_vel_z = (-_fx, _fx), (-_fy, _fy), (-_fw, _fw)
             command.independent_command_fraction = 0.0
             command.rel_standing_envs = 0.0
         command.ranges.heading = None
