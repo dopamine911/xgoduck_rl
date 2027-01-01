@@ -66,6 +66,35 @@ Walking alone with full leg collisions (no shoves, random commands, 40 s): 0 / 2
 robots on flat / stairs / bumps / slopes, against 21 / 34 on stairs / bumps in the walking model. Leg collisions cost
 rc1 little, and a get-up for rough ground needs no new training.
 
+### Robustness, slow turns, sidestepping (2027-01-01)
+
+Physics stress on rc1 (`sim2sim_eval.py` PERTURB_*, runtime processing on, hard ground, falls of 300): baseline 3.3;
+trunk mass +10 / +20% 3.6 / 3.2; servo friction x0.7 / x1.6 3.4 / 3.6; armature x1.5 7.4; servo gain 3.5 / 6.5 (training
+fixed at 5) 8.3 / 4.9 (walking 42% at 3.5); centre of mass +4 cm forward / back / sideways 28.4 / 23.8 / 32.9; combined
+(mass +15%, CoM -3 cm, friction x1.5, gain 4) 35.1. Training moves the centre of mass +-1.5 cm (com_range curriculum on
+randomize_com; the startup base_com selects no body).
+
+Training from rc1 with one robustness change at a time (seed 42; falls / walking on random commands / stress CoM
++4 cm forward and sideways / combined):
+
+| Added in training | Falls | Walking | CoM fwd / side | Combined |
+|---|---|---|---|---|
+| none (rc1) | 2.7 | 75-76% | 28.4 / 32.9 | 35.1 |
+| CoM +-3 cm (`XGODUCK_COM_RANGE=0.03`) | 2.5 | 75% | 8.4 / 18.9 | 13.9 |
+| + armature 0.8-1.4 | 2.1 | 68% | 8.2 / 15.8 | 13.7 |
+| + servo gain 0.85-1.15 | 3.7 | 66% | 6.8 / 11.2 | 10.4 |
+| CoM + armature + gain 0.7-1.3 | 4.7 | 61% | 5.3 / 9.1 | 9.0 |
+
+Each change beyond the centre of mass costs walking speed. The CoM-only policy (checkpoint sha256 `e3bb0fad...`) is
+the candidate for rc2. It falls less on real-use commands (walk 0.4 m/s 20.5 against 27.1) but walks 76% of a 0.2 m/s
+command against rc1's 88%.
+
+Slow turns on the spot: a 300-iteration stage with only turn-on-the-spot commands (`XGODUCK_TURN_ONLY=0.6`, flat, normal
+pushes) taught them (0.3 rad/s 44%, 0.5 rad/s 72-73%, 1.0 rad/s 86%). 500 iterations back on rough ground with strong
+pushes erased them again (0.3 rad/s -8%), also with gentler pushes for robots that stand or turn on the spot.
+Sidestepping: a 300-iteration sidestep-only stage (`XGODUCK_FOCUS=0,0.3,0`) left it at 18-20% of the command, as for
+the shipped policy. This looks like a limit of the model or the reward, not of practice.
+
 ## How results are measured
 
 - **Training**: each experiment resumes the same Velocity-Rough checkpoint (5,000 iterations on random terrain,
@@ -289,6 +318,8 @@ Base run: `docker/rocm/train.sh Mjlab-Velocity-Rough-XgoDuck` with default (rand
 | `XGODUCK_DELAY_MIN`, `XGODUCK_DELAY_MAX` | walking command-delay range in 5 ms physics steps (default 1, 6 = 5-30 ms) |
 | `XGODUCK_INDEP_MIN_FRAC` | lowest single-axis practice command, share of the axis maximum (default 0.4) |
 | `XGODUCK_PUSH_STILL_SCALE` | push scale for robots told to stand or turn on the spot (default off) |
+| `XGODUCK_KP_RANGE`, `XGODUCK_ARMATURE_RANGE`, `XGODUCK_COM_RANGE` | servo gain, armature and centre-of-mass randomisation ranges |
+| `XGODUCK_TURN_ONLY`, `XGODUCK_FOCUS` | focused practice: only turns on the spot, or any mix of command axes |
 | `XGODUCK_TOF`, `XGODUCK_TOF_PITCH`, `XGODUCK_TOF_CLIP` | head ToF as 64 more inputs (default off) |
 | `XGODUCK_PAD_MEAN`, `XGODUCK_PAD_STD` | normaliser start for padded inputs |
 
